@@ -21,7 +21,26 @@ export interface AnswerRequest {
   tier?: "basic" | "full";
   prompt_set?: { name: string; version: string };
   tags?: string[];
+  /** Brands to track, yours and competitors' (up to 20). Each answer's `brands` then lists which of them it mentions. Free. */
+  brands?: TrackedBrand[];
   [option: string]: unknown;
+}
+
+export interface TrackedBrand {
+  brand: string;
+  aliases?: string[];
+  exclude?: string[];
+  domains?: string[];
+}
+
+export interface BrandMention {
+  brand: string;
+  /** The normalised name, for grouping spellings of one brand. */
+  key: string;
+  /** Order of first mention among the brands you gave, starting at 1. Not a rank among every brand in the answer. */
+  position: number;
+  /** true: a source used in the answer is on its domains; false: none is; null: cannot be told or no domains given. */
+  cited: boolean | null;
 }
 
 export interface JobOptions {
@@ -91,6 +110,8 @@ export interface Answer {
   text: string | null;
   markdown: string | null;
   citations: Citation[] | null;
+  /** null when the job has no brands or the answer has no text; [] when none of them is mentioned. */
+  brands: BrandMention[] | null;
   [field: string]: unknown;
 }
 
@@ -116,7 +137,7 @@ export declare class AskCrawl {
   answers(jobId: string): AsyncGenerator<Answer, void, undefined>;
   answer(id: string): Promise<Answer>;
   evidence(id: string): Promise<Json>;
-  visibility(request: { jobIds: string[]; brand?: string; aliases?: string[]; exclude?: string[]; domains?: string[]; [option: string]: unknown }): Promise<Json>;
+  visibility(request: { jobIds: string[]; brand?: string; aliases?: string[]; exclude?: string[]; domains?: string[]; competitors?: Omit<TrackedBrand, "domains">[]; [option: string]: unknown }): Promise<Json>;
   compare(request: { a: string[]; b: string[]; brand?: string; domains?: string[]; [option: string]: unknown }): Promise<Json>;
   call(path: string, params?: Json, options?: { maxPrice?: Money; idempotencyKey?: string; method?: string }): Promise<Json>;
   account(): Promise<Json>;
