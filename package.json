@@ -1,0 +1,22 @@
+{
+  "name": "askcrawl",
+  "version": "0.1.0",
+  "description": "Node.js client for AskCrawl: collect real answers and sources from AI platforms, with repeated samples and saved evidence.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "types": "./index.d.ts",
+  "files": ["index.js", "index.d.ts", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test" },
+  "keywords": ["ai search", "generative engine optimization", "geo", "llm visibility", "chatgpt", "perplexity", "ai overviews", "brand monitoring", "serp api", "mcp"],
+  "homepage": "https://www.askcrawl.com",
+  "repository": { "type": "git", "url": "git+https://github.com/askcrawlhq/askcrawl-node.git" },
+  "bugs": { "email": "support@askcrawl.com" },
+  "author": "AskCrawl <support@askcrawl.com>",
+  "license": "MIT"
+}
