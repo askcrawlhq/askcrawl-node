@@ -5,7 +5,7 @@ Node.js client for [AskCrawl](https://www.askcrawl.com), an API for collecting r
 Ask ChatGPT, Perplexity, Gemini, Google AI Overviews and AI Mode, Copilot, DeepSeek, Doubao and other AI platforms your questions, through a specific surface (website, app or official API), as many times as you need. Get back the answer text, the sources (split into used in the answer and only found while searching, where the platform allows), and the capture conditions. Turn them into brand mention and domain citation rates with 95% intervals.
 
 ```bash
-npm install askcrawl
+npm install github:askcrawlhq/askcrawl-node
 ```
 
 No dependencies; Node.js 18+. Types included.
