@@ -24,6 +24,33 @@ export interface AnswerRequest {
   [option: string]: unknown;
 }
 
+export interface JobOptions {
+  maxPrice: Money;
+  idempotencyKey?: string;
+  /** A public https URL that gets a signed job.completed event when the job ends. Check it with verifyWebhook. */
+  webhookUrl?: string;
+  /** Hold the reply up to this many seconds (at most 50) until the job ends. */
+  wait?: number;
+}
+
+export interface WebhookEvent {
+  /** The same as the webhook-id header. It does not change between retries: use it to ignore duplicates. */
+  id: string;
+  type: "job.completed";
+  created_at: string;
+  data: { job: Job; links: { job: string; answers: string } };
+}
+
+export declare class WebhookError extends Error {}
+
+/** Check a webhook's signature and return the event. Pass the raw body exactly as received. Throws WebhookError; throws TypeError when the secret is not a whole whsec_… secret. */
+export declare function verifyWebhook(
+  secret: string,
+  headers: Record<string, string | string[] | undefined> | { get(name: string): string | null },
+  body: string | Uint8Array,
+  options?: { toleranceSeconds?: number; now?: number },
+): WebhookEvent;
+
 export interface Quote {
   answers: number;
   max_charge: string;
@@ -81,9 +108,9 @@ export declare class AskCrawlError extends Error {
 
 export declare class AskCrawl {
   constructor(options?: ClientOptions);
-  request(method: string, path: string, options?: { query?: Json; body?: Json; headers?: Record<string, string>; safe?: boolean }): Promise<Json>;
+  request(method: string, path: string, options?: { query?: Json; body?: Json; headers?: Record<string, string>; safe?: boolean; timeoutMs?: number }): Promise<Json>;
   quote(request: AnswerRequest): Promise<Quote>;
-  ask(request: AnswerRequest & { maxPrice: Money; idempotencyKey?: string }): Promise<Job>;
+  ask(request: AnswerRequest & JobOptions): Promise<Job>;
   job(id: string): Promise<Job>;
   wait(id: string, options?: { timeoutMs?: number; onProgress?: (job: Job) => void }): Promise<Job>;
   answers(jobId: string): AsyncGenerator<Answer, void, undefined>;

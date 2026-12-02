@@ -1,8 +1,9 @@
 // Offline tests: a local HTTP server stands in for the API. Run with `npm test`.
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import { after, before, beforeEach, test } from "node:test";
-import { AskCrawl, AskCrawlError } from "../index.js";
+import { AskCrawl, AskCrawlError, verifyWebhook, WebhookError } from "../index.js";
 
 const seen = [];
 const script = {};
@@ -102,4 +103,52 @@ test("call passes the query and returns meta", async () => {
   assert.equal(out.meta.charged, "0.001");
   assert.match(seen[0].url, /query=best\+crm/);
   assert.equal(seen[0].headers["x-max-price"], "0.01");
+});
+
+test("ask sends webhook_url and wait only when given", async () => {
+  script["POST /v1/answers"] = [[202, { code: "ok", data: { item: { id: "j1" } } }]];
+  await client.ask({ prompts: ["q"], engines: ["deepseek.api"], maxPrice: "0.01", webhookUrl: "https://example.com/hook", wait: 30 });
+  assert.equal(seen[0].body.webhook_url, "https://example.com/hook");
+  assert.equal(seen[0].body.wait, 30);
+  await client.ask({ prompts: ["q"], engines: ["deepseek.api"], maxPrice: "0.01" });
+  assert.equal("webhook_url" in seen[1].body, false);
+  assert.equal("wait" in seen[1].body, false);
+});
+
+const SECRET = `whsec_${Buffer.from("0123456789abcdef0123456789abcdef").toString("base64")}`;
+const BODY = '{"id":"evt_1","type":"job.completed","data":{"job":{"id":"j1"}}}';
+const signed = (body, { secret = SECRET, id = "evt_1", at = Math.floor(Date.now() / 1000) } = {}) => {
+  const signature = createHmac("sha256", Buffer.from(secret.slice(6), "base64")).update(`${id}.${at}.${body}`).digest("base64");
+  return { "Webhook-Id": id, "Webhook-Timestamp": String(at), "Webhook-Signature": `v1,${signature}` };
+};
+
+test("verifyWebhook returns the event when the signature matches", () => {
+  assert.equal(verifyWebhook(SECRET, signed(BODY), BODY).type, "job.completed");
+  assert.equal(verifyWebhook(SECRET, new Headers(signed(BODY)), Buffer.from(BODY)).id, "evt_1");
+});
+
+test("verifyWebhook refuses a wrong secret, a changed body and missing headers", () => {
+  const other = `whsec_${Buffer.from("another-secret-another-secret-00").toString("base64")}`;
+  assert.throws(() => verifyWebhook(SECRET, signed(BODY, { secret: other }), BODY), WebhookError);
+  assert.throws(() => verifyWebhook(SECRET, signed(BODY), BODY.replace("j1", "j2")), WebhookError);
+  assert.throws(() => verifyWebhook(SECRET, {}, BODY), WebhookError);
+});
+
+test("verifyWebhook refuses an old timestamp", () => {
+  assert.throws(() => verifyWebhook(SECRET, signed(BODY, { at: Math.floor(Date.now() / 1000) - 301 }), BODY), WebhookError);
+});
+
+test("verifyWebhook accepts any one of several signatures", () => {
+  const headers = signed(BODY);
+  headers["Webhook-Signature"] = `v1,bm90LWl0 ${headers["Webhook-Signature"]}`;
+  assert.equal(verifyWebhook(SECRET, headers, BODY).id, "evt_1");
+});
+
+test("verifyWebhook throws TypeError for a secret that is empty, cut short or not whsec_", () => {
+  const cut = SECRET.slice(0, -5);
+  const bare = SECRET.slice("whsec_".length);
+  const short = `whsec_${Buffer.alloc(16, 1).toString("base64")}`;
+  for (const secret of ["", "whsec_", cut, bare, short, `${SECRET}x`, undefined]) {
+    assert.throws(() => verifyWebhook(secret, signed(BODY), BODY), TypeError, String(secret));
+  }
 });
