@@ -1,7 +1,7 @@
 {
   "name": "askcrawl",
-  "version": "0.2.1",
-  "description": "Node.js client for AskCrawl: collect real answers and sources from AI platforms, with repeated samples and saved evidence.",
+  "version": "0.2.2",
+  "description": "AI search visibility / GEO data API for Node.js: real answers, cited sources and brand mentions from ChatGPT, Perplexity, Gemini, AI Overviews, DeepSeek, Doubao (豆包), Yuanbao (元宝), Qwen (千问) and more. AI 可见度 / GEO 监测数据接口。",
   "type": "module",
   "exports": {
     ".": {
@@ -10,10 +10,10 @@
     }
   },
   "types": "./index.d.ts",
-  "files": ["index.js", "index.d.ts", "README.md", "LICENSE"],
+  "files": ["index.js", "index.d.ts", "README.md", "CHANGELOG.md", "LICENSE"],
   "engines": { "node": ">=18" },
   "scripts": { "test": "node --test" },
-  "keywords": ["ai search", "generative engine optimization", "geo", "llm visibility", "chatgpt", "perplexity", "ai overviews", "brand monitoring", "serp api", "mcp"],
+  "keywords": ["ai search visibility api", "ai visibility api", "geo api", "generative engine optimization", "geo monitoring", "llm visibility", "llm answer scraping", "ai answer scraper", "llm citation tracking", "ai brand monitoring", "share of voice", "chatgpt api", "chatgpt search", "perplexity api", "gemini", "ai overviews", "ai mode", "copilot", "claude", "deepseek api", "doubao api", "yuanbao", "qwen", "ernie", "baidu ai search", "mcp", "AI 可见度", "GEO 监测", "GEO 数据接口", "生成式引擎优化", "AI 搜索优化", "AI 品牌监测", "AI 引用来源", "豆包 API", "DeepSeek 接口", "元宝", "千问", "文心"],
   "homepage": "https://www.askcrawl.com",
   "repository": { "type": "git", "url": "git+https://github.com/askcrawlhq/askcrawl-node.git" },
   "bugs": { "email": "support@askcrawl.com" },
