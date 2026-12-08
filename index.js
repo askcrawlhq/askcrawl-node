@@ -2,7 +2,7 @@
 // Docs: https://www.askcrawl.com/docs/
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
-const VERSION = "0.2.2";
+const VERSION = "0.2.3";
 const DEFAULT_BASE_URL = "https://api.askcrawl.com";
 const sleep = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000));
 
