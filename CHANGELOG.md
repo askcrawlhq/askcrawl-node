@@ -1,8 +1,25 @@
 # Changelog
 
+## 0.4.0 (2026-12-23)
+
+- `askMany` asks many questions on many platforms in one call. It submits, waits, turns pages, collects failed answers once more and returns every answer, failed ones included with their reason. Running the same call again returns the same job, even if the first run was cut off, and never charges twice. `maxPrice` covers the whole run.
+- The result has `answered`, `failed` and `charged`, and `judgments`, `recommendations`, `citations`, `products` and `toCsv`.
+- A command: `askcrawl ask "question" --engine doubao.app`, with `--json` and `--csv`. Without a key it shows saved samples and says so.
+- New methods: `jobs`, `cancel`, `quoteRetry`, `retry`, `judgments`, `recommendations`, `checkCitations`, `suggestQuestions`, `quoteSites`, `searchSites` and `siteSearch`.
+- `checkCitations` finds articles by URL, by title or by both. `monitors` can be filtered by `end_user`, and `updateMonitor` and `runMonitor` accept the `revision` you read, so a change someone else made first is neither overwritten nor run unseen.
+- Brand judgments include `limits`: the sentence where the answer states a gap, poor fit or risk, even when it recommends the brand. Names found by `recommendations` now carry `recommendation` and `limits` too, and the summary has `limited`.
+- `DEMO_KEY` is exported. Types cover the new replies.
+- `answers(jobId, { includeRetries: true })` puts collected retries in place of the answers that failed.
+- Everything that worked in 0.3.0 works the same.
+
+## 0.3.0 (2026-12-10)
+
+- Monitors (API 1.8.0): `createMonitor`, `monitors`, `monitor`, `updateMonitor`, `deleteMonitor`, `monitorRuns` and `runMonitor`. A monitor runs the same request daily or weekly and spends money on its own, within the per-run and monthly limits you set.
+- Jobs now carry `monitor_id` (null unless a monitor created them).
+
 ## 0.2.4 (2026-12-09)
 
-- README: the list of paused platforms is gone; live status stays on askcrawl.com/engines and in `catalog()`. No code changes; the User-Agent now reports 0.2.4.
+- README: live platform status is on askcrawl.com/engines and in `catalog()`. No code changes; the User-Agent now reports 0.2.4.
 
 ## 0.2.3 (2026-12-09)
 

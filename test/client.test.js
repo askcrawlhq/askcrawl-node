@@ -152,3 +152,34 @@ test("verifyWebhook throws TypeError for a secret that is empty, cut short or no
     assert.throws(() => verifyWebhook(secret, signed(BODY), BODY), TypeError, String(secret));
   }
 });
+
+test("checkCitations reads every page", async () => {
+  const page = (answers, matches, next_cursor) => [200, { code: "ok", data: { item: { rows: [{ status: "used" }], total_matches: 3, answers: answers.map((answer_id) => ({ answer_id })), matches } }, page: { next_cursor } }];
+  script["POST /v1/reports/citations"] = [page(["a1", "a2"], [1, 2], "c2"), page(["a2"], [3], null)];
+  const report = await client.checkCitations({ jobIds: "j1", urls: "https://x.com/a" });
+  assert.deepEqual([report.answers.map((each) => each.answer_id), report.matches, report.rows.length], [["a1", "a2"], [1, 2, 3], 1]);
+  assert.deepEqual([seen[0].body, seen[1].body.cursor], [{ job_ids: ["j1"], urls: ["https://x.com/a"], limit: 1000 }, "c2"]);
+  script["POST /v1/reports/citations"] = [page([], [], null)];
+  await client.checkCitations({ jobIds: "j1", urls: { title: "A title" } });
+  assert.deepEqual(seen[2].body.urls, [{ title: "A title" }]);
+});
+
+test("monitors: create, page through, update, delete and run now", async () => {
+  script["POST /v1/monitors"] = [[200, { code: "ok", data: { item: { id: "m1" } } }]];
+  script["GET /v1/monitors"] = [[200, { code: "ok", data: { items: [{ id: "m2" }] }, page: { next_cursor: "c1" } }], [200, { code: "ok", data: { items: [{ id: "m1" }] }, page: { next_cursor: null } }]];
+  script["PATCH /v1/monitors/m1"] = [[200, { code: "ok", data: { item: { id: "m1", state: "paused" } } }]];
+  script["DELETE /v1/monitors/m1"] = [[200, { code: "ok", data: { item: { id: "m1", state: "deleted" } } }]];
+  script["POST /v1/monitors/m1/run"] = [[202, { code: "ok", data: { item: { id: "r1" } } }]];
+  assert.equal((await client.createMonitor({ name: "n", prompts: ["q"], engines: ["deepseek.api"], brands: [{ brand: "Acme" }], max_charge_per_month: "1" })).id, "m1");
+  assert.equal(seen[0].body.max_charge_per_month, "1");
+  const ids = [];
+  for await (const monitor of client.monitors()) ids.push(monitor.id);
+  assert.deepEqual(ids, ["m2", "m1"]);
+  assert.match(seen[2].url, /cursor=c1/);
+  assert.equal((await client.updateMonitor("m1", { state: "paused" })).state, "paused");
+  assert.equal(seen[3].body.state, "paused");
+  assert.equal((await client.deleteMonitor("m1")).state, "deleted");
+  assert.equal(seen[4].body, undefined);
+  await client.runMonitor("m1", { idempotencyKey: "k1" });
+  assert.equal(seen[5].headers["idempotency-key"], "k1");
+});

@@ -11,9 +11,20 @@ export interface ClientOptions {
   source?: string;
 }
 
+export declare const VERSION: string;
+/** The public demo key. It returns saved sample answers in the live format: nothing is collected or charged. */
+export declare const DEMO_KEY: string;
+
+/** A prompt with your own ID. `id` and `meta` come back with every answer as `prompt_id` and `meta`. */
+export interface Prompt {
+  text: string;
+  id?: string;
+  meta?: unknown;
+}
+
 export interface AnswerRequest {
-  prompts: string[];
-  engines: string[];
+  prompts: string | (string | Prompt)[];
+  engines: string | string[];
   /** How many times each prompt is asked on each engine. */
   samples?: number;
   country?: string;
@@ -52,6 +63,15 @@ export interface JobOptions {
   wait?: number;
 }
 
+export interface RunOptions extends Omit<JobOptions, "wait"> {
+  /** How often to collect failed answers again. Default 1. */
+  retryFailed?: number;
+  /** Throw after this long. The job keeps running, and the same idempotencyKey picks it up later. */
+  timeoutMs?: number;
+  /** Called with the job each time it is checked. */
+  onProgress?: (job: Job) => void;
+}
+
 export interface WebhookEvent {
   /** The same as the webhook-id header. It does not change between retries: use it to ignore duplicates. */
   id: string;
@@ -87,7 +107,107 @@ export interface Job {
   held: string;
   charged: string;
   retry_after_seconds: number | null;
+  /** On a retry: the original job. */
+  retry_of?: string;
+  /** On an original job: its retries, oldest first. */
+  retry_job_ids?: string[];
   [field: string]: unknown;
+}
+
+export interface RetryQuote extends Quote {
+  job_id: string;
+  /** null when there is nothing to retry. */
+  quote_id: string | null;
+  expires_at: string | null;
+  rows: { answer_id: string; position: number; prompt_index: number; prompt_id: string | null; engine: string; sample: { index: number; of: number }; price: string }[];
+  /** Failed answers on engines that are unavailable now. Not in the price and not retried. */
+  unavailable_rows: { answer_id: string; position: number; prompt_index: number; prompt_id: string | null; engine: string; sample: { index: number; of: number } }[];
+}
+
+export interface Product {
+  position: number;
+  title: string | null;
+  url: string | null;
+  price: number | null;
+  currency: string | null;
+  price_text: string | null;
+  seller: string | null;
+  platform: string | null;
+  [field: string]: unknown;
+}
+
+/** Which answer a product or source came from. */
+export interface AnswerRef {
+  answer_id: string;
+  engine: string;
+  prompt: string;
+}
+
+export interface Sentence {
+  text: string;
+  start: number;
+  end: number;
+}
+
+export interface JudgedAnswer extends AnswerRef {
+  brands: {
+    brand: string;
+    mentioned: boolean | null;
+    position: number | null;
+    cited: boolean | null;
+    sentence: Sentence | null;
+    /** Judged by a model. null when `judge` was false or the brand is not mentioned. */
+    judgment: {
+      recommendation: "recommended" | "mentioned" | "not_recommended" | "unclear";
+      tone: "positive" | "neutral" | "negative" | "unclear";
+      evidence: Sentence | null;
+      /** The sentence stating a limit, gap or risk. Recommended brands can have one too. */
+      limits: Sentence | null;
+    } | null;
+  }[];
+}
+
+export interface RecommendedName {
+  name: string;
+  variants: string[];
+  /** How many answers recommend it. */
+  count: number;
+  /** How many of those also state a limit, gap or risk. */
+  limited: number;
+  engines: string[];
+  prompts: string[];
+  answer_ids: string[];
+}
+
+export interface CitationMatch {
+  row: number;
+  matched_by: "url" | "title";
+  page_key: string | null;
+  answer_id: string;
+  /** The source as the answer lists it. */
+  url: string;
+  title: string | null;
+  position: number;
+  cited: boolean | null;
+}
+/** An article to look for: its URL, its title or both. */
+export type Article = string | { url: string; title?: string } | { url?: string; title: string };
+export interface CitedPage {
+  row: number;
+  url: string | null;
+  title: string | null;
+  page_key: string | null;
+  /** false when the title is too short to search by; null when you gave none. */
+  title_searched: boolean | null;
+  /** true for links such as v.douyin.com or bit.ly, which cannot be recognised: use the full URL or add the title. */
+  short_link: boolean;
+  status: "used" | "found_only" | "listed_unknown" | "absent" | "no_data";
+  used_answers: number;
+  used_engines: number;
+  used_prompts: number;
+  /** Answers that list the page on platforms that do not say whether a source was used. */
+  listed_unknown_answers: number;
+  found_only_answers: number;
 }
 
 export interface Citation {
@@ -106,13 +226,42 @@ export interface Answer {
   engine: string;
   prompt: string;
   sample: { index: number; of: number };
+  /** Your ID for the prompt, or null. */
+  prompt_id: string | null;
+  meta: unknown;
+  /** Only failed and pending are not charged. */
   status: "answered" | "no_answer" | "refused" | "failed" | "pending";
+  failure_reason: string | null;
   text: string | null;
   markdown: string | null;
   citations: Citation[] | null;
+  /** What the AI searched for before answering; null when the platform does not provide it. */
+  search_queries: string[] | null;
+  products: Product[] | null;
   /** null when the job has no brands or the answer has no text; [] when none of them is mentioned. */
   brands: BrandMention[] | null;
   [field: string]: unknown;
+}
+
+export interface MonitorRequest {
+  name: string;
+  prompts?: string[];
+  prompt_set?: { name: string; version?: string };
+  engines: string[];
+  brands: TrackedBrand[];
+  samples?: number;
+  country?: string;
+  region?: string;
+  tier?: string;
+  frequency?: "daily" | "weekly";
+  /** UTC hour, 0-23. */
+  hour?: number;
+  /** For weekly: 1 is Monday, 7 is Sunday. */
+  weekday?: number;
+  webhook_url?: string | null;
+  max_charge_per_run?: Money | null;
+  max_charge_per_month?: Money | null;
+  [option: string]: unknown;
 }
 
 export declare class AskCrawlError extends Error {
@@ -127,19 +276,64 @@ export declare class AskCrawlError extends Error {
   payload: Json;
 }
 
+/** Every answer of one `askMany` call. Failed answers are included, with a `failure_reason`. */
+export declare class Run implements Iterable<Answer> {
+  /** The job you submitted, followed by one job per automatic retry. */
+  readonly jobs: Job[];
+  readonly answers: Answer[];
+  /** Why failed answers were not retried, if a retry was refused. */
+  readonly retryError: AskCrawlError | null;
+  /** true when the public demo key was used: these are saved samples, not answers to your prompts. */
+  readonly demo: boolean;
+  readonly jobId: string;
+  readonly answered: Answer[];
+  /** Could not be collected and were not charged. */
+  readonly failed: Answer[];
+  /** US dollars, retries included. */
+  readonly charged: string;
+  readonly length: number;
+  [Symbol.iterator](): Iterator<Answer>;
+  citations(): (AnswerRef & Citation)[];
+  products(): (AnswerRef & Product)[];
+  judgments(brands: string | TrackedBrand | (string | TrackedBrand)[], options?: { judge?: boolean }): Promise<JudgedAnswer[]>;
+  recommendations(): Promise<RecommendedName[]>;
+  toCsv(path: string): Promise<void>;
+}
+
 export declare class AskCrawl {
   constructor(options?: ClientOptions);
   request(method: string, path: string, options?: { query?: Json; body?: Json; headers?: Record<string, string>; safe?: boolean; timeoutMs?: number }): Promise<Json>;
   quote(request: AnswerRequest): Promise<Quote>;
   ask(request: AnswerRequest & JobOptions): Promise<Job>;
+  /** Submit, wait, collect failed answers again and return every answer. Never costs more than maxPrice in all. */
+  askMany(request: AnswerRequest & RunOptions): Promise<Run>;
   job(id: string): Promise<Job>;
   wait(id: string, options?: { timeoutMs?: number; onProgress?: (job: Job) => void }): Promise<Job>;
-  answers(jobId: string): AsyncGenerator<Answer, void, undefined>;
+  answers(jobId: string, options?: { includeRetries?: boolean }): AsyncGenerator<Answer, void, undefined>;
   answer(id: string): Promise<Answer>;
   evidence(id: string): Promise<Json>;
+  jobs(filters?: { status?: string; from?: string; to?: string; tag?: string; end_user?: string; keyword?: string }): AsyncGenerator<Job, void, undefined>;
+  cancel(jobId: string): Promise<{ job: Job; canceled: number; started: number; settling: number; queued: number }>;
+  quoteRetry(jobId: string): Promise<RetryQuote>;
+  retry(jobId: string, quoteId: string, options?: { maxPrice?: Money }): Promise<Job>;
   visibility(request: { jobIds: string[]; brand?: string; aliases?: string[]; exclude?: string[]; domains?: string[]; competitors?: Omit<TrackedBrand, "domains">[]; [option: string]: unknown }): Promise<Json>;
   compare(request: { a: string[]; b: string[]; brand?: string; domains?: string[]; [option: string]: unknown }): Promise<Json>;
+  judgments(request: { jobId: string; answerIds: string[]; brands: string | TrackedBrand | (string | TrackedBrand)[]; judge?: boolean }): Promise<{ job_id: string; hidden: number; version: string; answers: JudgedAnswer[] }>;
+  recommendations(request: { jobId: string; answerIds?: string[] }): Promise<{ job_id: string; hidden: number; version: string; total: number; processed: number; answers: Json[]; summary: RecommendedName[] }>;
+  checkCitations(request: { jobIds: string | string[]; urls: Article | Article[] }): Promise<{ hidden: number; total_answers: number; with_sources: number; total_matches: number; rows: CitedPage[]; answers: Json[]; matches: CitationMatch[] }>;
+  suggestQuestions(request: { brand: string; category: string; language?: "en" | "zh"; competitors?: string[] }): Promise<string[]>;
+  quoteSites(request: { queries: string | (string | { text: string; id?: string })[]; platforms: string | string[] }): Promise<Json>;
+  searchSites(request: { queries: string | (string | { text: string; id?: string })[]; platforms: string | string[]; maxPrice: Money; idempotencyKey?: string }): Promise<Json>;
+  siteSearch(batchId: string): Promise<Json>;
   call(path: string, params?: Json, options?: { maxPrice?: Money; idempotencyKey?: string; method?: string }): Promise<Json>;
+  /** IT SPENDS MONEY ON ITS OWN: each run is a charged job. Pass max_charge_per_run and/or max_charge_per_month. */
+  createMonitor(monitor: MonitorRequest): Promise<Json>;
+  monitors(filters?: { end_user?: string }): AsyncGenerator<Json>;
+  monitor(id: string): Promise<Json>;
+  updateMonitor(id: string, changes: Partial<MonitorRequest> & { state?: "active" | "paused"; revision?: number }): Promise<Json>;
+  deleteMonitor(id: string): Promise<Json>;
+  monitorRuns(id: string): AsyncGenerator<Json>;
+  runMonitor(id: string, options?: { idempotencyKey?: string; revision?: number }): Promise<Json>;
   account(): Promise<Json>;
   catalog(): Promise<Json>;
 }
