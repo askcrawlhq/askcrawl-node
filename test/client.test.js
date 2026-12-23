@@ -183,3 +183,11 @@ test("monitors: create, page through, update, delete and run now", async () => {
   await client.runMonitor("m1", { idempotencyKey: "k1" });
   assert.equal(seen[5].headers["idempotency-key"], "k1");
 });
+
+test("a key with a line break: trimmed at the ends, refused inside, never printed", () => {
+  assert.equal(new AskCrawl({ apiKey: " ac_FAKEfake\n" }).apiKey, "ac_FAKEfake");
+  for (const apiKey of ["ac_FAKE\nfake", "ac_FAKE fake", "ac_FAKE\u200bfake"]) {
+    assert.throws(() => new AskCrawl({ apiKey }), (error) => /The API key contains/.test(error.message) && !error.message.includes("FAKE"));
+  }
+  assert.throws(() => new AskCrawl({ apiKey: " \n" }), /Pass apiKey/);
+});

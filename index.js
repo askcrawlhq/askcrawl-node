@@ -3,7 +3,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 
-export const VERSION = "0.4.1";
+export const VERSION = "0.4.2";
 /** The public demo key. It returns saved sample answers in the live format: nothing is collected or charged. */
 export const DEMO_KEY = "ac_DEMO-public-samples-no-charge";
 const DEFAULT_BASE_URL = "https://api.askcrawl.com";
@@ -37,7 +37,10 @@ export class AskCrawlError extends Error {
  */
 export class AskCrawl {
   constructor({ apiKey = process.env.ASKCRAWL_API_KEY, baseUrl = DEFAULT_BASE_URL, timeoutMs = 60_000, maxRetries = 3, source } = {}) {
+    apiKey = apiKey?.trim(); // A key read from a file often ends in a line break.
     if (!apiKey) throw new Error("Pass apiKey or set ASKCRAWL_API_KEY. Create a key at https://www.askcrawl.com/console/keys/?utm_source=askcrawl-node");
+    // Checked here because fetch would print the whole key in its own error.
+    if (!/^[\x21-\x7e]+$/.test(apiKey)) throw new Error("The API key contains a space, a line break or another character that does not belong in it. Copy it again from https://www.askcrawl.com/console/keys/");
     this.apiKey = apiKey;
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.timeoutMs = timeoutMs;

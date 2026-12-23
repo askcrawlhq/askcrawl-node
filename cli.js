@@ -71,7 +71,13 @@ async function main(argv) {
   }
   const apiKey = process.env.ASKCRAWL_API_KEY || DEMO_KEY;
   // ASKCRAWL_BASE_URL is for testing against another server.
-  const client = new AskCrawl({ apiKey, source: "cli", ...(process.env.ASKCRAWL_BASE_URL ? { baseUrl: process.env.ASKCRAWL_BASE_URL } : {}) });
+  let client;
+  try {
+    client = new AskCrawl({ apiKey, source: "cli", ...(process.env.ASKCRAWL_BASE_URL ? { baseUrl: process.env.ASKCRAWL_BASE_URL } : {}) });
+  } catch (error) {
+    note(`ASKCRAWL_API_KEY: ${error.message}`);
+    return 2;
+  }
   const hash = createHash("sha256").update(JSON.stringify([request.prompts, request.engines, request.samples])).digest("hex").slice(0, 16);
   let run;
   process.once("SIGINT", () => {
