@@ -19,7 +19,7 @@ examples:
   askcrawl ask "best crm for small business" --engine chatgpt.web --engine perplexity.web
   askcrawl ask "小户型买什么扫地机器人？" --engine doubao.app --samples 3 --csv answers.csv
 
-Set ASKCRAWL_API_KEY to use your own key: https://www.askcrawl.com/console/keys/
+Set ASKCRAWL_API_KEY to use your own key: https://www.askcrawl.com/console/keys/?utm_source=askcrawl-node
 Without a key, saved sample answers are shown. Platform IDs and prices: https://www.askcrawl.com/engines/`;
 const note = (text) => console.error(text);
 
