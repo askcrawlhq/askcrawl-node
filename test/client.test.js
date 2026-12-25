@@ -191,3 +191,23 @@ test("a key with a line break: trimmed at the ends, refused inside, never printe
   }
   assert.throws(() => new AskCrawl({ apiKey: " \n" }), /Pass apiKey/);
 });
+
+test("Run.recommendations merges limited counts across multiple jobs", async () => {
+  const { Run } = await import("../index.js");
+  const stub = {
+    async recommendations({ jobId, answerIds }) {
+      if (answerIds) return { summary: [] };
+      const byJob = {
+        j1: [{ name: "Acme", variants: ["Acme"], count: 2, limited: 1, engines: ["chatgpt.web"], prompts: ["q1"], answer_ids: ["a1"] }],
+        j2: [{ name: "acme", variants: ["Acme Co"], count: 3, limited: 2, engines: ["doubao.app"], prompts: ["q2"], answer_ids: ["a2"] }],
+      };
+      return { summary: byJob[jobId] };
+    },
+  };
+  const run = new Run(stub, { jobs: [{ id: "j1" }, { id: "j2" }], answers: [{ id: "a1", job_id: "j1", status: "answered" }, { id: "a2", job_id: "j2", status: "answered" }], retryError: null, demo: false });
+  const rows = await run.recommendations();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].count, 5);
+  assert.equal(rows[0].limited, 3);
+  assert.deepEqual(rows[0].engines, ["chatgpt.web", "doubao.app"]);
+});

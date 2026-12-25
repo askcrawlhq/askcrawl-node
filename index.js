@@ -3,7 +3,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 
-export const VERSION = "0.4.2";
+export const VERSION = "0.4.3";
 /** The public demo key. It returns saved sample answers in the live format: nothing is collected or charged. */
 export const DEMO_KEY = "ac_DEMO-public-samples-no-charge";
 const DEFAULT_BASE_URL = "https://api.askcrawl.com";
@@ -419,9 +419,10 @@ export class Run {
     const merged = new Map();
     for (const each of found) {
       const key = each.name.toLowerCase();
-      const same = merged.get(key) ?? { name: each.name, variants: [], count: 0, engines: [], prompts: [], answer_ids: [] };
+      const same = merged.get(key) ?? { name: each.name, variants: [], count: 0, limited: 0, engines: [], prompts: [], answer_ids: [] };
       merged.set(key, same);
       same.count += each.count;
+      same.limited += each.limited ?? 0;
       for (const field of ["variants", "engines", "prompts", "answer_ids"]) same[field] = [...new Set([...same[field], ...each[field]])];
     }
     return [...merged.values()].sort((a, b) => b.count - a.count);
