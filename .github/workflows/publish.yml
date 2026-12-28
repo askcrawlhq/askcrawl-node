@@ -1,4 +1,4 @@
-name: Build or stage askcrawl 0.4.5
+name: Build or stage askcrawl 0.4.6
 on:
   workflow_dispatch:
     inputs:
@@ -24,11 +24,11 @@ on:
 
 permissions: {}
 concurrency:
-  group: askcrawl-node-0.4.5
+  group: askcrawl-node-0.4.6
   cancel-in-progress: false
 env:
-  TGZ: askcrawl-0.4.5.tgz
-  SHA256: 6a9a8846415f24b60d13e45303d1bf08f1ab5201f09f41ba9f6ff1956bd0a6b6
+  TGZ: askcrawl-0.4.6.tgz
+  SHA256: 324ead9586b90e476b9ea8b716f927d48bd6fdb5fd512ff7bbe8e17e8e029936
   REMOTE: https://github.com/askcrawlhq/askcrawl-node.git
 
 jobs:
@@ -57,16 +57,16 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
-      - name: Bind the parent tree and only the reviewed workflow addition
+      - name: Bind the parent tree and only the reviewed workflow replacement
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git show -s --format=%P HEAD)" = "$(git rev-parse HEAD^)"
-          test "$(git rev-parse HEAD^:)" = 5645d7000f70daddbf477834a93f9667961a4765
-          test "$(git diff --name-status HEAD^ HEAD)" = $'A\t.github/workflows/publish.yml'
+          test "$(git rev-parse HEAD^:)" = ee466bf8bb46330121a52c482de7e9b9bd4f59cd
+          test "$(git diff --name-status HEAD^ HEAD)" = $'M\t.github/workflows/publish.yml'
           test "$(git ls-tree HEAD .github/workflows/publish.yml | cut -d' ' -f1)" = 100644
           test -z "$(git status --porcelain --untracked-files=all)"
-          jq -e --arg repo "git+$REMOTE" '.name == "askcrawl" and .version == "0.4.5"
+          jq -e --arg repo "git+$REMOTE" '.name == "askcrawl" and .version == "0.4.6"
             and .repository.url == $repo and .license == "MIT" and ( .private | not )
             and (has("publishConfig") | not)' package.json >/dev/null
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -218,12 +218,13 @@ jobs:
           test "$(git -c http.followRedirects=false ls-remote --exit-code "$REMOTE" refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           curl -qfsS --max-time 20 https://registry.npmjs.org/askcrawl |
             jq -e '.name == "askcrawl" and ."dist-tags".latest == "0.4.4"
-              and .versions["0.4.4"].version == "0.4.4" and (.versions | has("0.4.5") | not)' >/dev/null
+              and .versions["0.4.4"].version == "0.4.4" and (.versions | has("0.4.5") | not)
+              and (.versions | has("0.4.6") | not)' >/dev/null
           echo "$SHA256  $TGZ" | sha256sum -c -
           npm stage publish "./$TGZ" --provenance --ignore-scripts --access public \
             --registry=https://registry.npmjs.org/ --fetch-retries=0 --json > "$RUNNER_TEMP/stage.json"
           sri="sha512-$(openssl dgst -sha512 -binary "$TGZ" | openssl base64 -A)"
           id=$(jq -er --arg sri "$sri" '.["askcrawl"]
-            | select(.id == "askcrawl@0.4.5" and .integrity == $sri)
+            | select(.id == "askcrawl@0.4.6" and .integrity == $sri)
             | .stageId | select(test("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"))' "$RUNNER_TEMP/stage.json")
           printf 'Stage ID %s\n\nBuild %s / artifact %s\n\n%s\n\n%s\n' "$id" "$BUILD" "$ARTIFACT" "$SHA256" "$sri" >> "$GITHUB_STEP_SUMMARY"
