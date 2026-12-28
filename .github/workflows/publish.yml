@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 env:
   TGZ: askcrawl-0.4.6.tgz
-  SHA256: 324ead9586b90e476b9ea8b716f927d48bd6fdb5fd512ff7bbe8e17e8e029936
+  SHA256: 266d6da4b01544af167cd8907771a5b6070d0826aec05ed7c67b7f7cfa1cac16
   REMOTE: https://github.com/askcrawlhq/askcrawl-node.git
 
 jobs:
@@ -57,13 +57,13 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
-      - name: Bind the parent tree and only the reviewed workflow replacement
+      - name: Check the previous main and the two reviewed changes
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git show -s --format=%P HEAD)" = "$(git rev-parse HEAD^)"
-          test "$(git rev-parse HEAD^:)" = ee466bf8bb46330121a52c482de7e9b9bd4f59cd
-          test "$(git diff --name-status HEAD^ HEAD)" = $'M\t.github/workflows/publish.yml'
+          test "$(git rev-parse HEAD^)" = 3865631e18094fb22ea3fd1dcf61da9bbc549b71
+          test "$(git diff --name-status HEAD^ HEAD)" = $'M\t.github/workflows/publish.yml\nM\tREADME.md'
           test "$(git ls-tree HEAD .github/workflows/publish.yml | cut -d' ' -f1)" = 100644
           test -z "$(git status --porcelain --untracked-files=all)"
           jq -e --arg repo "git+$REMOTE" '.name == "askcrawl" and .version == "0.4.6"
