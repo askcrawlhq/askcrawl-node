@@ -3,7 +3,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 
-export const VERSION = "0.4.5";
+export const VERSION = "0.4.6";
 /** The public demo key. It returns saved sample answers in the live format: nothing is collected or charged. */
 export const DEMO_KEY = "ac_DEMO-public-samples-no-charge";
 const DEFAULT_BASE_URL = "https://api.askcrawl.com";
@@ -29,6 +29,35 @@ export class AskCrawlError extends Error {
     this.docsUrl = payload.docs_url ?? null;
     this.payload = payload;
   }
+}
+
+async function missingPrice(getQuote, method) {
+  const prefix = "maxPrice is required. Nothing was submitted or held.";
+  const inputs = method === "quoteSites" ? "queries and platforms" : "prompts, engines, samples and options";
+  const next = `Call ${method} with the original ${inputs} before setting maxPrice.`;
+  let quote;
+  try {
+    quote = await getQuote();
+  } catch (error) {
+    // Only local text: the API message and other fields can contain request data.
+    let reason = "Check your connection and request parameters.";
+    if (error instanceof AskCrawlError) {
+      if (error.status === 403 && error.code === "forbidden" && error.charged === false && error.payload.reason === "demo_key") {
+        reason = "The demo key does not support this quote. Use your own API key.";
+      } else if (error.code === "engine_unavailable") reason = "Choose an available engine.";
+      else if (error.code === "trial_not_available") reason = "Choose an engine available on trial credit.";
+      else if (error.status === 401 || error.status === 403) reason = "Check your API key and permissions.";
+      else if (error.status === 400) reason = "Check the request parameters and supported options.";
+      else if (error.status === 429) reason = "Rate limit reached. Wait before trying again.";
+      else reason = "The service could not provide a quote. Try again later.";
+    }
+    throw new TypeError(`${prefix} Free quote failed. ${reason} ${next}`);
+  }
+  const amount = quote?.max_charge;
+  if (quote?.currency !== "USD" || typeof amount !== "string" || !/^[0-9]{1,9}(?:\.[0-9]{1,6})?$/.test(amount)) {
+    throw new TypeError(`${prefix} Free quote failed. The response had no valid USD total. ${next}`);
+  }
+  throw new TypeError(`${prefix} Free quote for this request: USD ${amount} total. If you agree, add this property.\nmaxPrice: "${amount}"`);
 }
 
 /**
@@ -99,7 +128,7 @@ export class AskCrawl {
    * job is finished, otherwise check it later as usual.
    */
   ask({ prompts, engines, samples = 1, maxPrice, idempotencyKey, webhookUrl, wait, ...options }) {
-    if (maxPrice === undefined || maxPrice === null) throw new TypeError("maxPrice is required: quote first, then pass quote.max_charge");
+    if (maxPrice === undefined || maxPrice === null) return missingPrice(() => this.quote({ prompts, engines, samples, ...options }), "quote");
     const headers = { "Idempotency-Key": idempotencyKey ?? `askcrawl-node-${randomUUID()}`, "X-Max-Price": String(maxPrice) };
     const body = { prompts: list(prompts), engines: list(engines), samples, ...options, ...(webhookUrl === undefined ? {} : { webhook_url: webhookUrl }), ...(wait === undefined ? {} : { wait }) };
     const timeoutMs = body.wait === undefined ? undefined : Math.max(this.timeoutMs, (body.wait + 15) * 1000);
@@ -262,7 +291,7 @@ export class AskCrawl {
    * If `status` is "pending", read the rest later with `siteSearch(batchId)`: do not submit again.
    */
   searchSites({ queries, platforms, maxPrice, idempotencyKey }) {
-    if (maxPrice === undefined || maxPrice === null) throw new TypeError("maxPrice is required: call quoteSites first, then pass its max_charge");
+    if (maxPrice === undefined || maxPrice === null) return missingPrice(() => this.quoteSites({ queries, platforms }), "quoteSites");
     const headers = { "Idempotency-Key": idempotencyKey ?? `askcrawl-node-${randomUUID()}`, "X-Max-Price": String(maxPrice) };
     return this.#item("POST", "/v1/sites/search", { body: { queries: list(queries), platforms: list(platforms) }, headers, timeoutMs: Math.max(this.timeoutMs, 65_000) });
   }

@@ -34,15 +34,115 @@ test("ask sends the ceiling and an idempotency key", async () => {
   script["POST /v1/answers"] = [[202, { code: "ok", data: { item: { id: "j1" } } }]];
   const job = await client.ask({ prompts: ["q"], engines: ["chatgpt.web"], samples: 2, maxPrice: "0.01", idempotencyKey: "k1", tags: ["t"] });
   assert.equal(job.id, "j1");
+  assert.equal(seen.length, 1);
   assert.equal(seen[0].headers["idempotency-key"], "k1");
   assert.equal(seen[0].headers["x-max-price"], "0.01");
   assert.equal(seen[0].headers.authorization, "Bearer ac_test");
   assert.deepEqual(seen[0].body, { prompts: ["q"], engines: ["chatgpt.web"], samples: 2, tags: ["t"] });
 });
 
-test("ask refuses to run without maxPrice", () => {
-  assert.throws(() => client.ask({ prompts: ["q"], engines: ["chatgpt.web"] }), TypeError);
-  assert.equal(seen.length, 0);
+function onlyQuote(url, body) {
+  assert.deepEqual(seen.map((r) => [r.method, r.url, r.body]), [["POST", url, body]]);
+  assert.equal(seen[0].headers["idempotency-key"], undefined);
+  assert.equal(seen[0].headers["x-max-price"], undefined);
+}
+
+test("missing maxPrice only quotes the requested batch", async () => {
+  const request = { prompts: [{ text: "private question", id: "one" }, "another"], engines: "chatgpt.web", samples: 2, tier: "full", screenshot: true, tags: ["t"], partial: false };
+  for (const method of ["ask", "askMany"]) {
+    seen.length = 0;
+    script["POST /v1/answers/quote"] = [[200, { data: { item: { currency: "USD", max_charge: "0.012340" } } }]];
+    const controls = method === "ask" ? {} : { retryFailed: 3, timeoutMs: 5000, onProgress: assert.fail };
+    await assert.rejects(client[method]({ ...request, ...controls, idempotencyKey: "k", wait: 30, webhookUrl: "https://example.com/hook" }), {
+      name: "TypeError", message: 'maxPrice is required. Nothing was submitted or held. Free quote for this request: USD 0.012340 total. If you agree, add this property.\nmaxPrice: "0.012340"',
+    });
+    onlyQuote("/v1/answers/quote", { ...request, engines: ["chatgpt.web"] });
+  }
+});
+
+test("searchSites quotes sites only, including null and undefined limits", async () => {
+  for (const options of [{}, { maxPrice: null }, { maxPrice: undefined }]) {
+    seen.length = 0;
+    script["POST /v1/sites/search/quote"] = [[200, { data: { item: { currency: "USD", max_charge: "0.000001" } } }]];
+    await assert.rejects(client.searchSites({ queries: "private query", platforms: ["douyin", "xiaohongshu"], idempotencyKey: "k", ...options }), {
+      name: "TypeError", message: /USD 0\.000001 total.*\nmaxPrice: "0\.000001"$/,
+    });
+    onlyQuote("/v1/sites/search/quote", { queries: ["private query"], platforms: ["douyin", "xiaohongshu"] });
+  }
+});
+
+test("searchSites gives the demo key hint only for the exact refusal", async () => {
+  const payload = { code: "forbidden", reason: "demo_key", charged: false, retry: "no", message: "ac_test private query raw response" };
+  for (const change of [{}, { reason: "demo_no_sample" }, { code: "key_scope_denied" }, { charged: null }]) {
+    seen.length = 0;
+    script["POST /v1/sites/search/quote"] = [[403, { ...payload, ...change }]];
+    const reason = Object.keys(change).length ? "Check your API key and permissions." : "The demo key does not support this quote. Use your own API key.";
+    await assert.rejects(client.searchSites({ queries: "private query", platforms: "douyin" }), {
+      name: "TypeError", message: "maxPrice is required. Nothing was submitted or held. Free quote failed. " + reason + " Call quoteSites with the original queries and platforms before setting maxPrice.",
+    });
+    onlyQuote("/v1/sites/search/quote", { queries: ["private query"], platforms: ["douyin"] });
+  }
+});
+
+test("quote failure gives a safe next step without an amount or raw error", async (t) => {
+  const secret = "ac_test private question raw response";
+  for (const [status, payload, hint] of [
+    [401, { code: "unauthorized", message: secret }, "API key"],
+    [400, { code: "invalid_params", message: secret }, "parameters"],
+    [429, { code: secret, docs_url: secret }, "Wait"],
+    [200, { data: { item: { currency: secret, max_charge: "1" } } }, "USD total"],
+    [200, { data: { item: { currency: "USD", max_charge: secret } } }, "USD total"],
+    [200, { data: { item: { currency: "USD", max_charge: "0.0000009" } } }, "USD total"],
+  ]) {
+    seen.length = 0;
+    script["POST /v1/answers/quote"] = [[status, payload]];
+    await assert.rejects(client.askMany({ prompts: "private question", engines: "chatgpt.web", maxPrice: null }), (error) => {
+      assert.ok(error instanceof TypeError);
+      assert.ok(error.message.includes(hint));
+      assert.match(error.message, /Nothing was submitted or held.*Call quote with the original prompts, engines, samples and options/);
+      assert.doesNotMatch(error.message, /ac_test|private|raw response|maxPrice:|[0-9]/);
+      assert.equal(error.cause, undefined);
+      return true;
+    });
+    onlyQuote("/v1/answers/quote", { prompts: ["private question"], engines: ["chatgpt.web"], samples: 1 });
+  }
+  const send = t.mock.method(globalThis, "fetch", async () => { throw new Error(secret); });
+  const offline = new AskCrawl({ apiKey: "ac_test", baseUrl: client.baseUrl, maxRetries: 0 });
+  await assert.rejects(offline.searchSites({ queries: "private query", platforms: "douyin" }), (error) => {
+    assert.ok(error instanceof TypeError);
+    assert.match(error.message, /connection.*quoteSites/);
+    assert.doesNotMatch(error.message, /ac_test|private|raw response/);
+    return true;
+  });
+  assert.deepEqual(send.mock.calls.map((call) => call.arguments[0].pathname), ["/v1/sites/search/quote"]);
+});
+
+test("an explicit quote followed by askMany uses the exact limit without quoting twice", async () => {
+  const request = { prompts: ["q"], engines: ["chatgpt.web"] };
+  script["POST /v1/answers/quote"] = [[200, { data: { item: { currency: "USD", max_charge: "0.012340" } } }]];
+  script["POST /v1/answers"] = [[202, { data: { item: { id: "j1", counts: { pending: 0, failed: 0 } } } }]];
+  script["GET /v1/answers"] = [[200, { data: { items: [] } }]];
+  const quote = await client.quote(request);
+  await client.askMany({ ...request, maxPrice: quote.max_charge, idempotencyKey: "k" });
+  assert.deepEqual(seen.map((r) => [r.method, r.url.split("?")[0]]), [["POST", "/v1/answers/quote"], ["POST", "/v1/answers"], ["GET", "/v1/answers"]]);
+  assert.equal(seen[1].headers["x-max-price"], "0.012340");
+  assert.equal(seen[1].headers["idempotency-key"], "k");
+  assert.deepEqual(seen[1].body, { ...seen[0].body, wait: 50 });
+});
+
+test("explicit zero and invalid limits keep API validation without a quote", async () => {
+  for (const method of ["ask", "askMany", "searchSites"]) {
+    const sites = method === "searchSites";
+    const path = sites ? "/v1/sites/search" : "/v1/answers";
+    const input = sites ? { queries: "q", platforms: "douyin" } : { prompts: "q", engines: "chatgpt.web" };
+    for (const maxPrice of [0, "", "-1", NaN]) {
+      seen.length = 0;
+      const code = maxPrice === 0 ? "max_price_exceeded" : "invalid_params";
+      script[`POST ${path}`] = [[400, { code, charged: false }]];
+      await assert.rejects(client[method]({ ...input, maxPrice, idempotencyKey: "k" }), (error) => error instanceof AskCrawlError && error.code === code);
+      assert.deepEqual(seen.map((r) => [r.url, r.headers["x-max-price"], r.headers["idempotency-key"]]), [[path, String(maxPrice), "k"]]);
+    }
+  }
 });
 
 test("answers follows the pages", async () => {
