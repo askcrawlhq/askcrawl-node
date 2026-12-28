@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 env:
   TGZ: askcrawl-0.4.6.tgz
-  SHA256: 266d6da4b01544af167cd8907771a5b6070d0826aec05ed7c67b7f7cfa1cac16
+  SHA256: e8a9fd15836fccb6e80fcc506380a30fd354fd479cd43e6e422757b72dd5f9df
   REMOTE: https://github.com/askcrawlhq/askcrawl-node.git
 
 jobs:
@@ -57,13 +57,13 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
-      - name: Check the previous main and the two reviewed changes
+      - name: Check the previous main and the workflow-only change
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git show -s --format=%P HEAD)" = "$(git rev-parse HEAD^)"
-          test "$(git rev-parse HEAD^)" = 3865631e18094fb22ea3fd1dcf61da9bbc549b71
-          test "$(git diff --name-status HEAD^ HEAD)" = $'M\t.github/workflows/publish.yml\nM\tREADME.md'
+          test "$(git rev-parse HEAD^)" = bbc7248cc904b2e81844a40b29da55ba3a989647
+          test "$(git diff --name-status HEAD^ HEAD)" = $'M\t.github/workflows/publish.yml'
           test "$(git ls-tree HEAD .github/workflows/publish.yml | cut -d' ' -f1)" = 100644
           test -z "$(git status --porcelain --untracked-files=all)"
           jq -e --arg repo "git+$REMOTE" '.name == "askcrawl" and .version == "0.4.6"
@@ -108,8 +108,10 @@ jobs:
           mkdir "$RUNNER_TEMP/review"
           test "$(node --version)" = v24.19.0
           test "$(npm --version)" = 11.17.0
+          test "$(stat -c '%a' README.md)" = 644
           npm pack --ignore-scripts --offline --pack-destination "$RUNNER_TEMP/review"
           cd "$RUNNER_TEMP/review"
+          sha256sum "$TGZ"
           echo "$SHA256  $TGZ" | sha256sum -c -
           sha256sum "$TGZ" > SHA256SUMS
       - id: sign_tgz
