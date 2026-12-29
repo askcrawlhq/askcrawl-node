@@ -72,6 +72,68 @@ export interface RunOptions extends Omit<JobOptions, "wait"> {
   onProgress?: (job: Job) => void;
 }
 
+export interface BatchOptions {
+  /** US dollars. Without it, `batch` only quotes. If the whole batch could cost more, nothing is submitted. */
+  maxSpend?: Money;
+  /** The folder for the results. By default it is named after the table and what was asked. */
+  out?: string;
+  onProgress?: (line: string) => void;
+}
+
+export interface BatchRequest extends BatchOptions {
+  /** The path of a CSV file in UTF-8 with a `prompt` column and, if you like, a `client` column; a list; or the folder of a batch to continue. */
+  questions: string | (string | { prompt: string; client?: string })[];
+  engines?: string | string[];
+  samples?: number;
+  /** Use 2, 3, … to ask the same table afresh. */
+  run?: number;
+  /** Any option of `ask`. */
+  [option: string]: unknown;
+}
+
+export type BatchAnswer = Omit<Answer, "sample"> & { client: string; sample: number };
+
+export interface NextCommand {
+  command: string;
+  /** From a free quote. */
+  maxCharge: string;
+}
+
+export interface Batch {
+  folder: string;
+  /** false when this call only quoted: `answers` and `charged` then hold what earlier calls paid for. */
+  submitted: boolean;
+  /** How many answers were asked for, and how many jobs they were split into. */
+  planned: number;
+  orders: number;
+  maxCharge: string;
+  charged: string;
+  chargedByClient: Record<string, string>;
+  answers: BatchAnswer[];
+  /** Answers that were not collected (not charged), refusals and questions without an AI answer (both charged). */
+  missing: BatchAnswer[];
+  next: { again?: NextCommand; add?: NextCommand & { engine: string } };
+  /** Set when failed answers were left out because of `maxSpend`: the limit that would cover them. */
+  needsMaxSpend: string | null;
+  /** How many times the balance covers the same batch. */
+  runsLeft: number | null;
+  /** After `again`: one row per question and platform. */
+  changes: {
+    client: string; prompt: string; engine: string;
+    /** Whether the most recommended name changed. "unknown" when a side has no answers or they could not be read. */
+    changed: "yes" | "no" | "unknown";
+    before: string; after: string; answers_before: number; answers_after: number;
+    /** One question alone is never called a real change: "not_enough" samples, or enough samples but a "single_prompt". */
+    verdict: "not_enough" | "single_prompt";
+    /** null when a side has no answers. */
+    pages_used_before: number | null; pages_used_after: number | null; pages_used_both: number | null;
+  }[];
+  summary: string;
+}
+
+/** The batch was not started or cannot go on. The message says why, and what was submitted. */
+export declare class BatchError extends Error {}
+
 export interface WebhookEvent {
   /** The same as the webhook-id header. It does not change between retries: use it to ignore duplicates. */
   id: string;
@@ -307,6 +369,10 @@ export declare class AskCrawl {
   ask(request: AnswerRequest & JobOptions): Promise<Job>;
   /** Submit, wait, collect failed answers again and return every answer. Never costs more than maxPrice in all. */
   askMany(request: AnswerRequest & RunOptions): Promise<Run>;
+  /** Ask a whole table of questions, however many jobs it takes, and write the results to a folder. Run it again after a break to continue. */
+  batch(request: BatchRequest): Promise<Batch>;
+  /** Ask a finished batch again and compare the two runs. */
+  again(folder: string, options?: BatchOptions): Promise<Batch>;
   job(id: string): Promise<Job>;
   wait(id: string, options?: { timeoutMs?: number; onProgress?: (job: Job) => void }): Promise<Job>;
   answers(jobId: string, options?: { includeRetries?: boolean }): AsyncGenerator<Answer, void, undefined>;

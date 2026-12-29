@@ -2,8 +2,11 @@
 // Docs: https://www.askcrawl.com/docs/
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { writeFile } from "node:fs/promises";
+import { runAgain, runBatch } from "./batch.js";
 
-export const VERSION = "0.4.6";
+export { BatchError } from "./batch.js";
+
+export const VERSION = "0.5.0";
 /** The public demo key. It returns saved sample answers in the live format: nothing is collected or charged. */
 export const DEMO_KEY = "ac_DEMO-public-samples-no-charge";
 const DEFAULT_BASE_URL = "https://api.askcrawl.com";
@@ -75,6 +78,7 @@ export class AskCrawl {
     this.timeoutMs = timeoutMs;
     this.maxRetries = maxRetries;
     this.source = source;
+    Object.defineProperty(this, "onWait", { value: null, writable: true }); // Internal: told before a wait the API asked for.
   }
 
   /**
@@ -107,7 +111,9 @@ export class AskCrawl {
       const failure = new AskCrawlError(response.status, payload);
       const canRetry = (failure.retry === "yes" && repeatable) || (failure.retry === "same_key" && keyed);
       if (!canRetry || attempt > this.maxRetries) throw failure;
-      await sleep(failure.retryAfterSeconds ?? 2 ** attempt);
+      const pause = failure.retryAfterSeconds ?? 2 ** attempt;
+      this.onWait?.(pause, failure);
+      await sleep(pause);
     }
   }
 
@@ -176,6 +182,28 @@ export class AskCrawl {
     // The demo job holds one sample per platform: keep the platforms that were asked for.
     const wanted = list(request.engines);
     return new Run(this, { jobs, answers: demo ? answers.filter((each) => wanted.includes(each.engine)) : answers, retryError, demo });
+  }
+
+  /**
+   * Ask a whole table of questions, however many jobs it takes, and write the results to a folder (charged per answer).
+   *
+   * `questions`: the path of a CSV file in UTF-8 with a `prompt` column and, if you like, a `client` column; or a list of
+   * questions or of `{ prompt, client }`; or the folder of an earlier batch, to continue it.
+   * Without `maxSpend` it only quotes, for free. If the batch could cost more than `maxSpend`, nothing is submitted.
+   * Call it again with the same input after a break: it goes on where it stopped and pays for nothing twice. Answers that
+   * failed are collected once more; refusals and empty results are charged and are not.
+   * `run`: use 2, 3, … to ask the same table afresh, or use `again`. Other options are those of `ask`.
+   */
+  batch(request) {
+    return runBatch(this, request);
+  }
+
+  /**
+   * Ask a finished batch again, same questions, platforms and samples, and compare the two runs (charged per answer).
+   * Without `maxSpend` the limit of the earlier run applies. `changes` has one row per question and platform.
+   */
+  again(folder, options) {
+    return runAgain(this, folder, options);
   }
 
   job(id) {

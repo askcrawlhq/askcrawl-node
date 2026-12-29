@@ -2,7 +2,8 @@
 // askcrawl ask "question" --engine doubao.app
 import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
-import { AskCrawl, AskCrawlError, DEMO_KEY, VERSION } from "./index.js";
+import { AskCrawl, AskCrawlError, BatchError, DEMO_KEY, VERSION } from "./index.js";
+import { offline } from "./batch.js";
 
 const HELP = `Ask real AI platforms and get their answers, sources and cost.
 
@@ -15,9 +16,21 @@ const HELP = `Ask real AI platforms and get their answers, sources and cost.
   --json            print the full answers as JSON
   --csv FILE        save the answers as a table
 
+  askcrawl batch questions.csv --engines ID,ID [--samples N] [--max-spend USD] [--out FOLDER] [--run N]
+
+  Asks a whole table: a CSV file in UTF-8 with a prompt column (题 and 问题 work too) and, if you like, a client column (客户).
+  Without --max-spend it only quotes, for free. With it, it submits as many jobs as needed, waits, collects failed answers
+  once more and writes answers, sources, gaps and costs to a folder. If the batch could cost more, nothing is submitted.
+  Stopped halfway? Run the same command again: it goes on where it stopped and pays for nothing twice.
+
+  askcrawl again FOLDER [--max-spend USD] [--out FOLDER]
+
+  Asks a finished batch again and compares the two runs. Without --max-spend, the limit of the earlier run applies.
+
 examples:
   askcrawl ask "best crm for small business" --engine chatgpt.web --engine perplexity.web
   askcrawl ask "小户型买什么扫地机器人？" --engine doubao.app --samples 3 --csv answers.csv
+  askcrawl batch questions.csv --engines doubao.app,deepseek.app --samples 3 --max-spend 20
 
 Set ASKCRAWL_API_KEY to use your own key: https://www.askcrawl.com/console/keys/?utm_source=askcrawl-node
 Without a key, saved sample answers are shown. Platform IDs and prices: https://www.askcrawl.com/engines/`;
@@ -28,15 +41,47 @@ function read(argv) {
     args: argv, allowPositionals: true,
     options: {
       engine: { type: "string", multiple: true }, samples: { type: "string", default: "1" }, "max-price": { type: "string", default: "1.00" }, run: { type: "string", default: "1" },
+      engines: { type: "string" }, "max-spend": { type: "string" }, out: { type: "string" },
       json: { type: "boolean" }, csv: { type: "string" }, help: { type: "boolean", short: "h" }, version: { type: "boolean" },
     },
   });
   const [command, ...prompts] = positionals;
   if (values.help || values.version) return { values };
+  const counted = () => {
+    for (const name of ["samples", "run"]) if (!/^[1-9]\d*$/.test(values[name])) throw new TypeError(`--${name} has to be a whole number, 1 or more`);
+  };
+  if (command === "batch" || command === "again") {
+    if (prompts.length !== 1) throw new TypeError(command === "batch" ? "Write: askcrawl batch questions.csv --engines doubao.app --max-spend 20" : "Write: askcrawl again FOLDER");
+    counted();
+    return { values, table: { command, from: prompts[0] } };
+  }
   if (command !== "ask" || prompts.length === 0) throw new TypeError('Write: askcrawl ask "your question" --engine chatgpt.web');
   if (!values.engine) throw new TypeError("Add --engine, such as --engine chatgpt.web. Platform IDs: https://www.askcrawl.com/engines/");
-  for (const name of ["samples", "run"]) if (!/^[1-9]\d*$/.test(values[name])) throw new TypeError(`--${name} has to be a whole number, 1 or more`);
+  counted();
   return { values, request: { prompts, engines: values.engine, samples: Number(values.samples) } };
+}
+
+const GO_ON = "已提交的照常跑，不会丢。再运行同一条命令就接着跑，不会重复收费。/ Jobs already submitted go on. Run the same command again to continue; nothing is charged twice.";
+
+async function runTable(client, { command, from }, values) {
+  process.once("SIGINT", () => {
+    note(`\n停下了 / Stopped.\n${GO_ON}`);
+    process.exit(130);
+  });
+  const options = { maxSpend: values["max-spend"], out: values.out, onProgress: note };
+  try {
+    const done = await (command === "again" ? client.again(from, options) : client.batch({ questions: from, engines: (values.engines ?? "").split(","), samples: Number(values.samples), run: Number(values.run), ...options }));
+    console.log(done.summary);
+    return !done.submitted || done.missing.length < done.planned ? 0 : 1;
+  } catch (error) {
+    if (error instanceof BatchError) note(error.message);
+    else if (error instanceof AskCrawlError) {
+      const { problems = [], required } = error.payload;
+      note([error.message, ...problems.map((each) => `  ${each}`), ...(required ? [`  Needs $${required}`] : []), GO_ON].join("\n"));
+    } else if (!offline(error)) throw error;
+    else note(`断线了 / No reply: ${error.cause?.message ?? error.message}\n${GO_ON}`);
+    return 1;
+  }
 }
 
 function show(run) {
@@ -64,8 +109,8 @@ async function main(argv) {
     note(`${error.message}\n\n${HELP}`);
     return 2;
   }
-  const { values, request } = given;
-  if (!request) {
+  const { values, request, table } = given;
+  if (!request && !table) {
     console.log(values.version ? `askcrawl ${VERSION}` : HELP);
     return 0;
   }
@@ -78,6 +123,7 @@ async function main(argv) {
     note(`ASKCRAWL_API_KEY: ${error.message}`);
     return 2;
   }
+  if (table) return runTable(client, table, values);
   const hash = createHash("sha256").update(JSON.stringify([request.prompts, request.engines, request.samples])).digest("hex").slice(0, 16);
   let run;
   process.once("SIGINT", () => {
