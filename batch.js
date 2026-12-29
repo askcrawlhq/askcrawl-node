@@ -33,7 +33,12 @@ const refused = (error) => error?.name === "AskCrawlError";
 
 export async function runBatch(client, { questions, engines, samples = 1, maxSpend, out, run = 1, onProgress, ...options }) {
   const path = typeof questions === "string" ? questions : null;
-  if (path !== null && existsSync(path) && statSync(path).isDirectory()) return new Runner(client, path, load(path), maxSpend, onProgress).go();
+  if (path !== null && existsSync(path) && statSync(path).isDirectory()) {
+    const saved = load(path);
+    if (client.source === "cli" && Object.entries(options).some(([k, v]) => digest(saved.options[k] ?? null) !== digest(v)))
+      throw new BatchError("附加项变了，换用原题表和 --out 新文件夹名另开一批。/ Options changed. Start a new batch with the CSV and --out NEW_FOLDER.");
+    return new Runner(client, path, saved, maxSpend, onProgress).go();
+  }
   const rows = path === null ? rowsOf(questions ?? []) : readQuestions(path);
   const wanted = [...new Set((Array.isArray(engines) ? engines : [engines ?? ""]).map((each) => each.trim()).filter(Boolean))].sort();
   if (wanted.length === 0) throw new BatchError("Name at least one platform in engines, such as doubao.app or chatgpt.web.");
@@ -49,14 +54,17 @@ export async function runBatch(client, { questions, engines, samples = 1, maxSpe
   if (existsSync(join(folder, "batch.json"))) {
     const saved = load(folder);
     if (saved.id !== id || saved.run !== run) {
-      throw new BatchError(say(state, `${folder} 里是另一批（题、平台或次数不一样）。换一个 --out，或者用 askcrawl batch ${quoted(folder)} 接着跑那一批。`,
-        `${folder} holds a different batch (other questions, platforms or samples). Pick another --out, or continue that one with: askcrawl batch ${quoted(folder)}`));
+      throw new BatchError(say(state, `${folder} 里是另一批（题、平台、次数或附加项不一样）。换一个 --out，或者用 askcrawl batch ${quoted(folder)} 接着跑那一批。`,
+        `${folder} holds a different batch (other questions, platforms, samples or options). Pick another --out, or continue that one with: askcrawl batch ${quoted(folder)}`));
     }
     state = saved;
   } else if (out === undefined) {
     // An edited table, another order or another client name is a new batch and would be paid in full, so stop before that happens unnoticed.
     for (const [other, old] of batches()) {
       if (old.run !== run || !sameTable(old, state) || !old.orders.some((each) => each.sent_at)) continue;
+      if (client.source === "cli" && path && old.samples === samples && digest(old.engines) === digest(wanted) && digest(old.options) !== digest(options))
+        throw new BatchError(say(state, `附加项变了，会算新的一批，重新收费。这次没有提交。接着跑上批用 askcrawl batch ${quoted(other)}，另开一批加 --out 新文件夹名。`,
+          `Options changed. This would be a new batch, paid in full. Nothing was submitted. Continue with askcrawl batch ${quoted(other)} or add --out NEW_FOLDER.`));
       if (old.orders.every((each) => each.done)) {
         if (digest([old.engines, old.samples, old.options]) !== digest([wanted, samples, options])) continue; // The same table on another platform, for one.
         throw new BatchError(say(state, `这张表用同样的平台和次数跑过了，${dayOf(old.finished_at)} 跑完，结果在 ${other}。现在的题、先后或客户名和那次不一样，会算新的一批，全部重新收费，所以先停下，没有提交。\n看那次的结果，或补没采到的：askcrawl batch ${quoted(other)}\n原样再跑一期：askcrawl again ${quoted(other)}\n只加几道题：把新题单独存一张表。\n要另开一批：加 --out 新文件夹名。`,
@@ -378,6 +386,8 @@ class Runner {
     const owners = clients > 1 ? this.say(`，${clients} 个客户`, `, ${clients} clients`) : "";
     this.note(this.say(`一共 ${thousands(planned)} 条回答（${rows.length} 道题 × ${state.engines.length} 个平台${owners}），分 ${orders.length} 单，整批最多 $${usd(total)}。`,
       `${thousands(planned)} answers (${rows.length} questions × ${state.engines.length} platform(s)${owners}) in ${orders.length} job(s), at most $${usd(total)} in all.`));
+    if (this.client.source === "cli" && Object.keys(state.options).length) this.note(optionSummary(state.options));
+    if (this.screenshots !== null) this.note(this.say(`其中截图最多 $${usd(this.screenshots)}。`, `Of that, screenshots cost at most $${usd(this.screenshots)}.`));
     if (already) {
       const failed = sum(orders.map((each) => each.failed)), day = dayOf(state.finished_at);
       this.note(failed === 0 || this.limit === null
@@ -399,9 +409,11 @@ class Runner {
 
   async quote(orders) {
     const down = new Set(), repeats = new Map();
+    this.screenshots = this.client.source === "cli" && this.state.options.screenshot && !this.state.orders.some((each) => each.sent_at) ? 0 : null;
     for (const each of orders) {
       const quote = await this.client.quote(this.body(each));
       each.max_charge = quote.max_charge;
+      if (this.screenshots !== null) this.screenshots += await screenshotCost(this.client, this.body(each), quote);
       for (const engine of quote.unavailable_engines ?? []) down.add(engine);
       for (const one of quote.repeat_notes ?? []) repeats.set(one.engine, this.say(one.message_zh, one.message));
     }
@@ -528,7 +540,8 @@ class Runner {
   // ---- the folder -----------------------------------------------------------------------------------------------
 
   async finish(result) {
-    const { state } = this, answers = answersIn(this.folder, state), { byClient, charged } = this.tables(answers);
+    const { state } = this, answers = answersIn(this.folder, state);
+    const { byClient, charged } = this.tables(answers, await screenshots(this.client, answers, this.note));
     Object.assign(result, { submitted: true, answers, charged: usd(charged), chargedByClient: Object.fromEntries([...byClient].map(([name, row]) => [name, usd(row.charged)])), missing: answers.filter((each) => each.status !== "answered") });
     const counts = statuses(answers);
     const lines = [this.say(`跑完了：${thousands(answers.length)} 条里 ${thousands(counts.answered)} 条有回答，花了 $${usd(charged)}。`, `Done: ${thousands(counts.answered)} of ${thousands(answers.length)} answered, $${usd(charged)} charged.`)];
@@ -547,7 +560,7 @@ class Runner {
     return result;
   }
 
-  tables(answers) {
+  tables(answers, links) {
     const byClient = new Map();
     for (const order of this.state.orders) {
       const row = byClient.get(order.client) ?? { jobs: 0, charged: 0 };
@@ -559,8 +572,8 @@ class Runner {
     const save = (name, columns, rows) => write(join(this.folder, name), table(columns, rows));
     const key = (each) => [each.client, each.prompt, each.engine, each.sample], cards = (each) => each.citations ?? [];
     const urls = (each, use) => cards(each).filter((source) => useOf(source) === use).map((source) => source.url).join("\n");
-    save("answers.csv", ["client", "prompt", "engine", "sample", "status", "text", "sources_used", "sources_listed", "sources_unknown", "captured_at", "answer_id", "job_id"],
-      answers.map((each) => [...key(each), each.status, each.text, urls(each, "used"), urls(each, "listed"), urls(each, "unknown"), each.evidence?.captured_at, each.id, each.job_id]));
+    save("answers.csv", ["client", "prompt", "engine", "sample", "status", "text", "sources_used", "sources_listed", "sources_unknown", "captured_at", "answer_id", "job_id", ...extraColumns],
+      answers.map((each) => [...key(each), each.status, each.text, urls(each, "used"), urls(each, "listed"), urls(each, "unknown"), each.evidence?.captured_at, each.id, each.job_id, ...extraValues(each, links)]));
     save("sources.csv", ["client", "prompt", "engine", "sample", "use", "position", "title", "domain", "url", "answer_id"],
       answers.flatMap((each) => cards(each).map((source) => [...key(each), useOf(source), source.position, source.title, source.domain, source.url, each.id])));
     const searches = answers.flatMap((each) => (each.search_queries ?? []).map((query, at) => [...key(each), at + 1, query, each.id]));
@@ -746,8 +759,50 @@ async function namesIn(client, sides) {
 const say = (state, zh, en) => (state.lang === "zh" ? zh : en);
 const sum = (values) => values.reduce((total, each) => total + each, 0);
 // Amounts are added as whole millionths of a dollar.
+// Do not log private webhook URLs, tags or brand names.
+export function optionSummary(opts) {
+  const fields = Object.keys(opts).sort().map((key) => {
+    const value = opts[key], flag = (value === false ? "--no-" : "--") + key.replaceAll("_", "-");
+    if (["tier", "country", "region", "wait"].includes(key)) return flag + " " + quoted(String(value));
+    if (["tags", "brands"].includes(key)) return `${flag.slice(0, -1)} × ${value.length}`;
+    return flag;
+  });
+  return "附加项 / Options: " + fields.join(" ");
+}
+
+// Compare the API totals for the same job with and without screenshots.
+export async function screenshotCost(client, { screenshot, screenshot_if_mentioned, ...plain }, quote) {
+  const base = await client.quote(plain);
+  if (digest([...(base.unavailable_engines ?? [])].sort()) !== digest([...(quote.unavailable_engines ?? [])].sort()))
+    throw new BatchError("报价时平台状态变了，请重新报价。/ Availability changed. Please quote again.");
+  return micros(quote.max_charge) - micros(base.max_charge);
+}
+
+export const extraColumns = ["screenshot_url", "share_url", "actual_country", "actual_region"];
+export function extraValues(each, links) {
+  const actual = each.conditions?.actual;
+  return [links?.get(each.id), each.evidence?.share_url, actual?.country, actual?.region];
+}
+
+export async function screenshots(client, answers, note) {
+  const links = new Map();
+  let missed = 0;
+  for (const each of answers) {
+    if (!each.evidence?.screenshot) continue;
+    try {
+      const url = (await client.evidence(each.id)).screenshot_url;
+      if (url) links.set(each.id, url);
+    } catch (error) {
+      if (!refused(error) && !offline(error)) throw error;
+    }
+    if (!links.has(each.id)) missed++;
+  }
+  if (missed) note(`${missed} 张截图没取到链接，可用回答编号再取。/ ${missed} screenshot link(s) unavailable. Retry with the answer ID.`);
+  return links;
+}
+
 const micros = (amount) => Math.round(Number(amount) * 1e6);
-const usd = (value) => (value / 1e6).toFixed(6).replace(/\.?0+$/, "");
+export const usd = (value) => (value / 1e6).toFixed(6).replace(/\.?0+$/, "");
 const thousands = (value) => value.toLocaleString("en-US");
 const percent = (rate) => (rate.value === null ? "" : `${Math.floor(rate.value * 100 + 0.5)}%`);
 const alive = (pid) => {
@@ -763,7 +818,7 @@ const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const ranked = (counts) => [...counts].sort((a, b) => b[1] - a[1] || byText(a[0], b[0]));
 const leading = (counts) => [...counts].filter(([, count]) => count === Math.max(...counts.values())).map(([name]) => name);
 const useOf = (source) => (source.cited === true ? "used" : source.cited === false ? "listed" : "unknown");
-const quoted = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'"'"'`)}'`);
+export const quoted = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'"'"'`)}'`);
 /** A broken connection. fetch reports one as a TypeError with a cause. */
 export const offline = (error) => error?.name === "TimeoutError" || error?.name === "AbortError" || (error instanceof TypeError && error.cause !== undefined);
 const rawFile = (folder, at) => join(folder, "raw", `${String(at + 1).padStart(3, "0")}.json`);

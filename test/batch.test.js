@@ -49,10 +49,12 @@ function fakeApi() {
   fake.answer = (method, url, headers, body) => {
     const parts = url.pathname.split("/").slice(2), path = parts.join("/");
     if (path === "account") return [200, { balance: usd(fake.balance - fake.charged), held: "0", key: { id: fake.keyId, budget: { daily: { remaining: null } } }, jobs: { open_answers: 0, max_open_answers: fake.open } }];
+    if (path.endsWith("/evidence")) return [200, { item: { screenshot_url: "https://example.org/shot" } }];
     if (path === "answers/quote") {
+      if (body.screenshot && body.engines.includes("b.web")) return [400, null, { code: "parameter_not_supported", message: "b.web cannot take screenshots", param: "screenshot", charged: false }];
       const answers = body.prompts.length * body.engines.length * body.samples;
       assert.ok(body.prompts.length <= 100 && answers <= 500);
-      return [200, { item: { answers, max_charge: usd(answers * fake.price), currency: "USD", unavailable_engines: [] } }];
+      return [200, { item: { answers, max_charge: usd(answers * (fake.price + (body.screenshot ? 4000 : 0))), currency: "USD", unavailable_engines: [] } }];
     }
     if (path === "answers" && method === "POST") {
       const key = headers["idempotency-key"];
@@ -61,6 +63,10 @@ function fakeApi() {
         const cells = body.prompts.flatMap((prompt, at) => body.engines.flatMap((engine) => Array.from({ length: body.samples }, (_, n) => ({ prompt, prompt_index: at + 1, engine, sample: { index: n + 1, of: body.samples } }))));
         if (Number(headers["x-max-price"]) * 1e6 < fake.price * cells.length - 0.5) return [400, null, { code: "max_price_exceeded", message: "Too dear", charged: false, retry: "after_fix" }];
         keys.set(key, { id: make(cells.map((cell, position) => ({ ...cell, position }))), body });
+      }
+      if (body.screenshot) for (const row of jobs.get(keys.get(key).id).rows) {
+        Object.assign(row.evidence, { screenshot: true, share_url: "https://example.org/share" });
+        row.conditions = { actual: { country: "CN", region: "广州" } };
       }
       return [202, { item: show(keys.get(key).id) }];
     }
@@ -426,9 +432,52 @@ test("keys are the same in every client", async () => {
   assert.ok(existsSync("batch-411f04"));
 });
 
+const cli = fileURLToPath(new URL("../cli.js", import.meta.url));
+const run = (...args) => new Promise((done) => execFile(process.execPath, [cli, ...args], { env: { ...process.env, ASKCRAWL_API_KEY: "ac_test", ASKCRAWL_BASE_URL: baseUrl } }, (error, out, err) => done({ code: error?.code ?? 0, out, err })));
+
+test("CLI options reach quotes, jobs, exports and again", async () => {
+  const path = save("prompt\none\n", "my table.csv");
+  const flags = ["--region", "广东", "--country", "CN", "--screenshot", "--thinking", "--tier", "full", "--archive", "--brand", "Mint", "--screenshot-if-mentioned", "--no-fallback", "--no-partial", "--tag", "week", "--wait", "10"];
+  const rejected = await run("batch", path, "--engines", "a.web,b.web", "--max-spend", "1", ...flags);
+  assert.equal(rejected.code, 1);
+  assert.ok(rejected.err.includes("b.web cannot take screenshots (--screenshot)"));
+  assert.ok(rejected.err.trim().split("\n").at(-1).startsWith("askcrawl batch 'my table.csv' --engines a.web,b.web"));
+  assert.doesNotMatch(rejected.err.trim().split("\n").at(-1), /--screenshot/);
+  assert.match((await run("ask", "one", "--engine", "b.web", ...flags)).err, /--quote/);
+  const args = ["batch", path, "--engines", "a.web", "--samples", "2", ...flags];
+  const quote = await run(...args);
+  assert.equal(quote.code, 0);
+  assert.ok(quote.err.includes("at most $0.028") && quote.err.includes("screenshots cost at most $0.008"));
+  assert.equal(api.jobs.size, 0);
+  assert.equal((await run(...args, "--out", "shots", "--max-spend", "1")).code, 0);
+  assert.match((await run("batch", "shots", "--region", "浙江")).err, /Options changed/);
+  assert.match((await run("batch", path, "--engines", "a.web", "--samples", "2", "--max-spend", "1")).err, /--out NEW_FOLDER/);
+  assert.equal((await run("batch", "shots")).code, 0);
+  assert.equal((await run("again", "shots")).code, 0);
+  assert.equal((await run("ask", "one", "--engine", "a.web", "--samples", "2", "--csv", "ask.csv", ...flags)).code, 0);
+  for (const [folder, name] of [["shots", "answers.csv"], [".", "ask.csv"]]) {
+    const row = rowsOf(folder, name)[0];
+    assert.deepEqual([row.screenshot_url, row.share_url, row.actual_country, row.actual_region], ["https://example.org/shot", "https://example.org/share", "CN", "广州"]);
+  }
+  assert.equal(api.keys.size, 3);
+  for (const { body } of api.keys.values()) assert.deepEqual(body, { prompts: ["one"], engines: ["a.web"], samples: 2, region: "广东", country: "CN", screenshot: true, thinking: true, tier: "full", archive: true, brands: [{ brand: "Mint" }], screenshot_if_mentioned: true, partial: false, fallback: false, tags: ["week"], wait: 10 });
+});
+
+test("continue a 0.5.0 folder after a lost receipt", async () => {
+  const key = "batch-fca4ef03b10767b5ef710784fe13c46b82c1dbd8", options = { region: "广东", screenshot: true };
+  const sent = "2026-12-29T07:35:35Z";
+  const order = { client: "", prompts: ["one"], samples: 1, first: 1, key, max_charge: "0.01", sent_at: sent, jobs: [], failed: 0, done: false };
+  const saved = { version: 1, id: "524a9a42e442", run: 1, lang: "en", source: "table.csv", engines: ["a.web"], samples: 1, options, lines: 1, rows: [{ client: "", prompt: "one", times: 1 }], previous: null, max_spend: "1", key_id: "k1", started_at: sent, finished_at: null, orders: [order] };
+  mkdirSync("prior/raw", { recursive: true });
+  writeFileSync("prior/batch.json", JSON.stringify(saved));
+  await client().ask({ prompts: ["one"], engines: ["a.web"], maxPrice: "0.01", idempotencyKey: key, ...options });
+  assert.equal((await run("batch", "prior", "--max-spend", "1")).code, 0);
+  assert.deepEqual([...api.keys.keys()], [key]);
+  assert.equal(rowsOf("prior", "answers.csv")[0].actual_region, "广州");
+});
+
 test("command line", async () => {
-  const path = save("prompt\none\n"), cli = fileURLToPath(new URL("../cli.js", import.meta.url));
-  const run = (...args) => new Promise((done) => execFile(process.execPath, [cli, ...args], { env: { ...process.env, ASKCRAWL_API_KEY: "ac_test", ASKCRAWL_BASE_URL: baseUrl } }, (error, out, err) => done({ code: error?.code ?? 0, out, err })));
+  const path = save("prompt\none\n");
   const asked = ["batch", path, "--engines", "a.web, b.web", "--samples", "2"];
   assert.match((await run(...asked)).out, /Quote only/);
   const over = await run(...asked, "--max-spend", "0.01");

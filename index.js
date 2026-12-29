@@ -2,11 +2,11 @@
 // Docs: https://www.askcrawl.com/docs/
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { writeFile } from "node:fs/promises";
-import { runAgain, runBatch } from "./batch.js";
+import { extraColumns, extraValues, runAgain, runBatch } from "./batch.js";
 
 export { BatchError } from "./batch.js";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.5.1";
 /** The public demo key. It returns saved sample answers in the live format: nothing is collected or charged. */
 export const DEMO_KEY = "ac_DEMO-public-samples-no-charge";
 const DEFAULT_BASE_URL = "https://api.askcrawl.com";
@@ -486,15 +486,15 @@ export class Run {
   }
 
   /** Save one row per answer, failed ones included. Opens in Excel. */
-  toCsv(path) {
+  toCsv(path, links) {
     const rows = this.answers.map((each) => [
       each.engine, each.prompt, each.prompt_id, each.sample.index, each.status, each.failure_reason, each.text,
       (each.citations ?? []).filter((source) => source.cited).map((source) => source.url).join("\n"),
       (each.citations ?? []).filter((source) => !source.cited).map((source) => source.url).join("\n"),
-      (each.search_queries ?? []).join("\n"), each.evidence?.captured_at, each.id, each.job_id,
+      (each.search_queries ?? []).join("\n"), each.evidence?.captured_at, each.id, each.job_id, ...(links ? extraValues(each, links) : []),
     ]);
     // The BOM makes Excel read UTF-8.
-    return writeFile(path, `\uFEFF${[CSV_COLUMNS, ...rows].map((row) => `${row.map(cell).join(",")}\r\n`).join("")}`);
+    return writeFile(path, `\uFEFF${[links ? [...CSV_COLUMNS, ...extraColumns] : CSV_COLUMNS, ...rows].map((row) => `${row.map(cell).join(",")}\r\n`).join("")}`);
   }
 
   // Retried answers live in their own job, and a report call covers one job and at most 20 answers.
