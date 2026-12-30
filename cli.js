@@ -29,6 +29,10 @@ const HELP = `Ask real AI platforms and get their answers, sources and cost.
   --brand NAME (repeatable)  --screenshot-if-mentioned (requires --screenshot and --brand)
   --tag TAG (repeatable)  --webhook-url HTTPS_URL  --wait SECONDS  --no-partial  --no-fallback
 
+  askcrawl sources FOLDER_OR_CSV [--max-spend USD]
+
+  Quote posts from a batch folder or a UTF-8 CSV with a url column. Add --max-spend to run with a total cap.
+
   askcrawl again FOLDER [--max-spend USD] [--out FOLDER]
 
   Asks a finished batch again and compares the two runs. Without --max-spend, the limit of the earlier run applies.
@@ -106,6 +110,12 @@ function read(argv) {
   });
   const [command, ...prompts] = positionals;
   if (values.help || values.version) return { values };
+  if (command === "sources") {
+    if (prompts.length !== 1 || argv.some(arg => arg.startsWith("-") && !/^--max-spend(?:=|$)/.test(arg))) {
+      throw new TypeError("Write: askcrawl sources FOLDER_OR_CSV [--max-spend USD]");
+    }
+    return { values, source: prompts[0] };
+  }
   values.options = extras(values);
   if (command === "again" && Object.keys(values.options).length) throw new TypeError("again uses saved options");
   if (command !== "ask" && values.quote) throw new TypeError("--quote is only for ask. For batch omit --max-spend.");
@@ -172,8 +182,8 @@ async function main(argv) {
     note(error.message.startsWith("--") ? error.message : `${error.message}\n\n${HELP}`);
     return 2;
   }
-  const { values, request, table } = given;
-  if (!request && !table) {
+  const { values, request, table, source } = given;
+  if (!request && !table && source === undefined) {
     console.log(values.version ? `askcrawl ${VERSION}` : HELP);
     return 0;
   }
@@ -185,6 +195,16 @@ async function main(argv) {
   } catch (error) {
     note(`ASKCRAWL_API_KEY: ${error.message}`);
     return 2;
+  }
+  if (source !== undefined) {
+    const { sources } = await import("./sources.js");
+    try {
+      await sources(client, source, values["max-spend"]);
+      return 0;
+    } catch (error) {
+      note(error instanceof BatchError ? error.message : `${error.message}\n请用同一把 Key 重跑原命令 / Run the same command again with the same key`);
+      return 1;
+    }
   }
   if (table) return runTable(client, table, values);
   const identity = [request.prompts, request.engines, request.samples];

@@ -112,7 +112,7 @@ export interface Batch {
   answers: BatchAnswer[];
   /** Answers that were not collected (not charged), refusals and questions without an AI answer (both charged). */
   missing: BatchAnswer[];
-  next: { again?: NextCommand; add?: NextCommand & { engine: string } };
+  next: { sources?: { command: string }; again?: NextCommand; add?: NextCommand & { engine: string } };
   /** Set when failed answers were left out because of `maxSpend`: the limit that would cover them. */
   needsMaxSpend: string | null;
   /** How many times the balance covers the same batch. */

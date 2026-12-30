@@ -145,7 +145,7 @@ function readQuestions(path) {
   return rowsOf(body.map((row) => ({ prompt: row[asked] ?? "", client: row[owner] ?? "" })));
 }
 
-function parseCsv(text) {
+export function parseCsv(text) {
   const rows = [];
   let row = [], field = "", inside = false;
   for (let at = 0; at < text.length; at += 1) {
@@ -593,6 +593,9 @@ class Runner {
 
   async whatNext(result) {
     const { state } = this, lines = [];
+    const sources = `askcrawl sources ${quoted(this.folder)}`;
+    result.next.sources = { command: sources };
+    lines.push("", this.say("还原这批来源要多少钱？免费报价：", "What would it cost to look up the original posts? Free quote:"), `  ${sources}`);
     try {
       let again = 0;
       for (const each of state.orders) again += micros((await this.client.quote(this.body(each))).max_charge);
@@ -801,11 +804,11 @@ export async function screenshots(client, answers, note) {
   return links;
 }
 
-const micros = (amount) => Math.round(Number(amount) * 1e6);
+export const micros = (amount) => Math.round(Number(amount) * 1e6);
 export const usd = (value) => (value / 1e6).toFixed(6).replace(/\.?0+$/, "");
 const thousands = (value) => value.toLocaleString("en-US");
 const percent = (rate) => (rate.value === null ? "" : `${Math.floor(rate.value * 100 + 0.5)}%`);
-const alive = (pid) => {
+export const alive = (pid) => {
   try {
     return process.kill(pid, 0);
   } catch (error) {
@@ -877,7 +880,7 @@ function load(folder) {
   }
 }
 
-function write(path, text) {
+export function write(path, text) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(`${path}.tmp`, text);
   renameSync(`${path}.tmp`, path); // Whole or not at all.
@@ -889,12 +892,12 @@ const cell = (value) => {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 };
 // The BOM makes Excel read UTF-8.
-const table = (columns, rows) => `\uFEFF${[columns, ...rows].map((row) => `${row.map(cell).join(",")}\r\n`).join("")}`;
+export const table = (columns, rows) => `\uFEFF${[columns, ...rows].map((row) => `${row.map(cell).join(",")}\r\n`).join("")}`;
 
 /** The balance, or what is left of the key's own limits if that is less. */
 const spendable = (account) => Math.max(0, Math.min(micros(account.balance), ...Object.values(account.key?.budget ?? {}).filter((each) => each.remaining !== null).map((each) => micros(each.remaining))));
 
-function limitOf(value) {
+export function limitOf(value) {
   const text = String(value).trim().replace(/^\$/, "");
   if (!/^\d+(\.\d+)?$/.test(text)) throw new BatchError(`max-spend has to be an amount in US dollars, such as 20 or 0.5, not ${JSON.stringify(value)}.`);
   return Math.floor(Number(text) * 1e6 + 1e-3);
