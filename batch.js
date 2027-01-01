@@ -288,6 +288,8 @@ class Runner {
 
   async work() {
     const { state } = this, account = this.demo ? {} : await this.client.account(), jobs = account.jobs ?? {};
+    const internal = Object.hasOwn(account.key ?? {}, "internal_budget"), have = this.demo ? 0 : spendable(account);
+    this.retryBudget = internal ? (have ?? 0) : null;
     if (state.orders.length === 0) state.orders = split(state, Math.min(MAX_ANSWERS, jobs.max_open_answers || MAX_ANSWERS));
     const { orders } = state, keyId = account.key?.id ?? null, any = orders.some((each) => each.jobs.length > 0);
     if (state.key_id !== null && state.key_id !== keyId && orders.some((each) => each.sent_at && each.jobs.length === 0) && !(await this.sameAccount())) {
@@ -338,10 +340,15 @@ class Runner {
     if (unsent.length > 0 && !blocked) {
       const sent = orders.filter((each) => each.sent_at).length;
       const before = sent > 0 ? this.say(`之前提交的 ${sent} 单不受影响，这次没有提交新的。`, `The ${sent} job(s) submitted earlier are not affected. Nothing new was submitted.`) : this.say("一单都没有提交。", "Nothing was submitted.");
-      // A job sent without a receipt may already be held, so it is not counted against the balance again.
-      const need = sum(unsent.filter((each) => !each.sent_at).map((each) => micros(each.max_charge))), have = spendable(account);
+      // A job sent without a receipt may already be held. Do not count it twice.
+      const need = sum(unsent.filter((each) => !each.sent_at).map((each) => micros(each.max_charge)));
       if (total > this.limit) {
         blocked = new BatchError(this.say(`最多要 $${usd(total)}，超过上限 $${usd(this.limit)}，差 $${usd(total - this.limit)}。${before}`, `This could cost $${usd(total)}, which is $${usd(total - this.limit)} over your limit of $${usd(this.limit)}. ${before}`));
+      } else if (have === null) {
+        blocked = new BatchError(this.say(`这把 Key 的预算暂不可用。${before}`, `This key's budget is unavailable. ${before}`));
+      } else if (internal && need > have) {
+        blocked = new BatchError(this.say(`最多要 $${usd(need)}，这把 Key 剩余额度 $${usd(have)}，差 $${usd(need - have)}。${before}`,
+          `This needs up to $${usd(need)} and the remaining key allowance is $${usd(have)}: $${usd(need - have)} short. ${before}`));
       } else if (need > have) {
         blocked = new BatchError(this.say(`最多要 $${usd(need)}，这把 Key 现在能用 $${usd(have)}，差 $${usd(need - have)}。${before}充值：https://www.askcrawl.com/zh/console/billing/`,
           `This needs up to $${usd(need)} and this key can spend $${usd(have)} now: $${usd(need - have)} short. ${before} Top up: https://www.askcrawl.com/console/billing/`));
@@ -506,12 +513,13 @@ class Runner {
 
   /** Collect only what failed, once per run of the command and within the limit. A failed answer was not charged. */
   async retry(order) {
-    if (this.limit === null || this.retried.has(order.key)) return false;
+    if (this.limit === null || this.retryBudget === 0 || this.retried.has(order.key)) return false;
     this.retried.add(order.key);
     let job;
     try {
       const quote = await this.client.quoteRetry(order.jobs[0].id);
       if (!quote.quote_id) return false;
+      if (this.retryBudget !== null && micros(quote.max_charge) > this.retryBudget) return false;
       if (this.committed() + micros(quote.max_charge) > this.limit) {
         this.short += micros(quote.max_charge);
         this.skipped += order.jobs.at(-1).failed;
@@ -610,10 +618,10 @@ class Runner {
           this.say("  加题：把新题单独存一张表再跑，只付新题的钱。", "  More questions: put only the new ones in a new table, and pay only for those."));
       }
       const have = spendable(await this.client.account());
-      if (again > 0) {
+      if (again > 0 && have !== null) {
         result.runsLeft = Math.floor(have / again);
-        lines.push(result.runsLeft > 0 ? this.say(`这把 Key 还能花 $${usd(have)}，够原样再跑 ${result.runsLeft} 次。`, `This key can spend $${usd(have)} more: enough to run it ${result.runsLeft} more time(s).`)
-          : this.say(`这把 Key 还能花 $${usd(have)}，再跑一次还差 $${usd(again - have)}。`, `This key can spend $${usd(have)} more: $${usd(again - have)} short of another run.`));
+        lines.push(result.runsLeft > 0 ? this.say(`这把 Key 剩余额度 $${usd(have)}，够原样再跑 ${result.runsLeft} 次。`, `This key has $${usd(have)} available, enough for ${result.runsLeft} more run(s).`)
+          : this.say(`这把 Key 剩余额度 $${usd(have)}，再跑一次还差 $${usd(again - have)}。`, `This key has $${usd(have)} available, $${usd(again - have)} short of another run.`));
       }
     } catch (error) {
       if (!refused(error) && !offline(error)) throw error;
@@ -894,8 +902,16 @@ const cell = (value) => {
 // The BOM makes Excel read UTF-8.
 export const table = (columns, rows) => `\uFEFF${[columns, ...rows].map((row) => `${row.map(cell).join(",")}\r\n`).join("")}`;
 
-/** The balance, or what is left of the key's own limits if that is less. */
-const spendable = (account) => Math.max(0, Math.min(micros(account.balance), ...Object.values(account.key?.budget ?? {}).filter((each) => each.remaining !== null).map((each) => micros(each.remaining))));
+/** Only an absent allowance selects wallet funding. Null means read existing jobs only. */
+function spendable(account) {
+  if (Object.hasOwn(account.key ?? {}, "internal_budget")) {
+    const budget = account.key.internal_budget;
+    if (!["local", "commercial"].includes(budget?.role) || budget.status !== "active" || typeof budget.remaining !== "string") return null;
+    const amount = /^(0|[1-9][0-9]{0,8})(?:\.([0-9]{1,6}))?$/.exec(budget.remaining);
+    return amount ? Number(amount[1]) * 1e6 + Number((amount[2] ?? "").padEnd(6, "0")) : null;
+  }
+  return Math.max(0, Math.min(micros(account.balance), ...Object.values(account.key?.budget ?? {}).filter((each) => each.remaining !== null).map((each) => micros(each.remaining))));
+}
 
 export function limitOf(value) {
   const text = String(value).trim().replace(/^\$/, "");

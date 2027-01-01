@@ -6,7 +6,7 @@ import { extraColumns, extraValues, runAgain, runBatch } from "./batch.js";
 
 export { BatchError } from "./batch.js";
 
-export const VERSION = "0.6.0";
+export const VERSION = "0.6.1";
 /** The public demo key. It returns saved sample answers in the live format: nothing is collected or charged. */
 export const DEMO_KEY = "ac_DEMO-public-samples-no-charge";
 const DEFAULT_BASE_URL = "https://api.askcrawl.com";

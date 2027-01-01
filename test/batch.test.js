@@ -48,7 +48,7 @@ function fakeApi() {
   };
   fake.answer = (method, url, headers, body) => {
     const parts = url.pathname.split("/").slice(2), path = parts.join("/");
-    if (path === "account") return [200, { balance: usd(fake.balance - fake.charged), held: "0", key: { id: fake.keyId, budget: { daily: { remaining: null } } }, jobs: { open_answers: 0, max_open_answers: fake.open } }];
+    if (path === "account") return [200, { balance: usd(fake.balance - fake.charged), held: "0", key: { id: fake.keyId, budget: { daily: { remaining: null } }, ...fake.key }, jobs: { open_answers: 0, max_open_answers: fake.open } }];
     if (path.endsWith("/evidence")) return [200, { item: { screenshot_url: "https://example.org/shot" } }];
     if (path === "answers/quote") {
       if (body.screenshot && body.engines.includes("b.web")) return [400, null, { code: "parameter_not_supported", message: "b.web cannot take screenshots", param: "screenshot", charged: false }];
@@ -161,6 +161,52 @@ test("over the limit nothing is submitted", async () => {
   api.balance = 1_000_000;
   await assert.rejects(batch(list(150), { maxSpend: "1.5" }), said(/can spend \$1 now: \$0\.5 short\. Nothing was submitted/));
   assert.deepEqual([api.jobs.size, readdirSync(".")], [0, []]);
+});
+
+test("a key allowance is separate from the wallet and never overrides maxSpend", async () => {
+  api.key = { budget: { daily: { remaining: "0.009999" } } };
+  await assert.rejects(batch(["one"], { maxSpend: 1 }), said(/0\.000001 short.*Top up/));
+  api.balance = 0;
+  api.key = { internal_budget: { role: "local", status: "active", remaining: "10" } };
+  await assert.rejects(batch(["one"], { maxSpend: "0.009999" }), said(/over your limit/));
+  assert.equal((await batch(["one"], { maxSpend: "0.01" })).runsLeft, 1000);
+  api.balance = 5_000_000;
+  api.key.internal_budget = { role: "commercial", status: "active", remaining: "0.009999" };
+  await assert.rejects(batch(["two"], { maxSpend: 1 }), (error) => said(/0\.000001 short/)(error) && !error.message.includes("Top up"));
+  api.key.internal_budget.remaining = "0.010000";
+  assert.equal((await batch(["two"], { maxSpend: 1 })).runsLeft, 1);
+  assert.equal(api.count("POST answers"), 2);
+});
+
+test("blocked or invalid allowances never fall back to wallet funds", async () => {
+  const active = { role: "local", status: "active", remaining: "1" };
+  for (const value of [null, [], "1", {}, { ...active, role: "other" }, { ...active, status: "blocked" }, { ...active, status: "other" },
+    ...[undefined, null, 1, true, "", "NaN", "1e2", "-1", "01", "1.0000001", "1\n", "1".repeat(40)].map((remaining) => ({ ...active, remaining }))]) {
+    api.key = { internal_budget: value };
+    await assert.rejects(batch(["one"], { maxSpend: 1 }), said(/budget is unavailable/));
+  }
+  assert.equal(api.count("POST answers"), 0);
+});
+
+test("an invalid allowance stops a partial batch and still saves earlier answers", async () => {
+  Object.assign(api, { open: 100, cut: "GET jobs/ID" });
+  await assert.rejects(batch(list(150), { maxSpend: 2 }), offline);
+  Object.assign(api, { cut: null, key: { internal_budget: null } });
+  await assert.rejects(batch(list(150), { maxSpend: 2 }), said(/budget is unavailable/));
+  const folder = readdirSync(".").find((name) => name.startsWith("batch-"));
+  assert.deepEqual([rowsOf(folder, "answers.csv").length, api.count("POST answers")], [100, 1]);
+});
+
+test("a blocked key can still fetch a prior job without resubmitting failed answers", async () => {
+  api.cut = "GET jobs/ID";
+  await assert.rejects(batch(["one", "once"], { maxSpend: 1 }), offline);
+  api.cut = null;
+  api.key = { internal_budget: { role: "commercial", status: "blocked", remaining: "0" } };
+  const done = await batch(["one", "once"], { maxSpend: 1 });
+  assert.deepEqual([done.answers.length, done.missing.length, done.runsLeft], [2, 1, null]);
+  api.key.internal_budget = null;
+  assert.equal((await batch(["one", "once"], { maxSpend: 1 })).answers.length, 2);
+  assert.deepEqual([api.count("POST answers"), api.count("POST jobs/ID/retry")], [1, 0]);
 });
 
 test("splits within the limits and continues from a receipt that never arrived", async () => {

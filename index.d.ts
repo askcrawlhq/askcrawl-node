@@ -115,7 +115,7 @@ export interface Batch {
   next: { sources?: { command: string }; again?: NextCommand; add?: NextCommand & { engine: string } };
   /** Set when failed answers were left out because of `maxSpend`: the limit that would cover them. */
   needsMaxSpend: string | null;
-  /** How many times the balance covers the same batch. */
+  /** How many times the key's available amount covers the same batch. */
   runsLeft: number | null;
   /** After `again`: one row per question and platform. */
   changes: {
